@@ -1,13 +1,2009 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter_quill/flutter_quill.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
 
-import '../../models/app_type.dart';
-import '../home/editor_screen.dart';
+import '../../data/templates/docs_templates.dart';
+import '../../providers/docs_draft_provider.dart';
+import '../../providers/mock_data_provider.dart';
 
-class DocsEditorScreen extends StatelessWidget {
+enum _RibbonTab { text, styles, paragraph, insert }
+
+enum _PagePreset { a4, letter, legal }
+
+enum _PageOrientation { portrait, landscape }
+
+enum _PageMarginPreset { narrow, normal, wide }
+
+extension _RibbonTabLabel on _RibbonTab {
+  String get label {
+    switch (this) {
+      case _RibbonTab.text:
+        return 'TEXT';
+      case _RibbonTab.styles:
+        return 'STYLES';
+      case _RibbonTab.paragraph:
+        return 'PARAGRAPH';
+      case _RibbonTab.insert:
+        return 'INSERT';
+    }
+  }
+}
+
+extension _PagePresetMeta on _PagePreset {
+  String get label {
+    switch (this) {
+      case _PagePreset.a4:
+        return 'A4';
+      case _PagePreset.letter:
+        return 'Letter';
+      case _PagePreset.legal:
+        return 'Legal';
+    }
+  }
+
+  Size get size {
+    switch (this) {
+      case _PagePreset.a4:
+        return const Size(794, 1123);
+      case _PagePreset.letter:
+        return const Size(816, 1056);
+      case _PagePreset.legal:
+        return const Size(816, 1344);
+    }
+  }
+}
+
+extension _PageOrientationMeta on _PageOrientation {
+  String get label {
+    switch (this) {
+      case _PageOrientation.portrait:
+        return 'Portrait';
+      case _PageOrientation.landscape:
+        return 'Landscape';
+    }
+  }
+}
+
+extension _PageMarginPresetMeta on _PageMarginPreset {
+  String get label {
+    switch (this) {
+      case _PageMarginPreset.narrow:
+        return 'Narrow';
+      case _PageMarginPreset.normal:
+        return 'Normal';
+      case _PageMarginPreset.wide:
+        return 'Wide';
+    }
+  }
+
+  double get horizontal {
+    switch (this) {
+      case _PageMarginPreset.narrow:
+        return 34;
+      case _PageMarginPreset.normal:
+        return 52;
+      case _PageMarginPreset.wide:
+        return 72;
+    }
+  }
+}
+
+class DocsEditorScreen extends ConsumerStatefulWidget {
   final String fileId;
-  const DocsEditorScreen({super.key, required this.fileId});
+  final String? templateKey;
+
+  const DocsEditorScreen({super.key, required this.fileId, this.templateKey});
 
   @override
-  Widget build(BuildContext context) =>
-      EditorScreen(type: AppType.docs, fileId: fileId);
+  ConsumerState<DocsEditorScreen> createState() => _DocsEditorScreenState();
 }
+
+class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
+  static const _fontFamilies = [
+    'Default',
+    'Arial',
+    'Courier New',
+    'Georgia',
+    'Times New Roman',
+    'Trebuchet MS',
+    'Verdana',
+    'Bebas Neue',
+  ];
+
+  static const _fontSizes = [
+    '8',
+    '9',
+    '10',
+    '11',
+    '12',
+    '14',
+    '16',
+    '18',
+    '20',
+    '24',
+    '28',
+    '32',
+    '36',
+    '48',
+    '72',
+  ];
+
+  static const _lineSpacings = [1.0, 1.15, 1.5, 2.0];
+
+  late final QuillController _controller;
+  late final FocusNode _focusNode;
+  late final ScrollController _scrollController;
+  late final TextEditingController _titleController;
+
+  Timer? _saveDebounce;
+  bool _titleEditing = false;
+  bool _isSaving = false;
+  bool _isDirty = false;
+  bool _focusMode = false;
+  bool _showInlinePageSettings = false;
+  bool _showRuler = true;
+  bool _showPageShadow = true;
+  int _wordCount = 0;
+  int _characterCount = 0;
+  _RibbonTab _activeRibbon = _RibbonTab.text;
+  _PagePreset _pagePreset = _PagePreset.a4;
+  _PageOrientation _pageOrientation = _PageOrientation.portrait;
+  _PageMarginPreset _marginPreset = _PageMarginPreset.normal;
+  double _zoom = 1.0;
+  late String _lastPlainText;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode();
+    _scrollController = ScrollController();
+
+    final drafts = ref.read(docsDraftProvider);
+    final draft = drafts[widget.fileId];
+    final template = DocsTemplates.byKey(widget.templateKey);
+    final fallbackTitle = _fallbackTitle(template);
+    final deltaJson = draft?.deltaJson ?? template.deltaJson;
+
+    _titleController =
+        TextEditingController(text: draft?.title ?? fallbackTitle)
+          ..addListener(() {
+            setState(() {
+              _isDirty = true;
+              _isSaving = true;
+            });
+            _queueSave();
+          });
+
+    _controller = QuillController(
+      document: Document.fromJson(deltaJson),
+      selection: const TextSelection.collapsed(offset: 0),
+    )..addListener(_onDocChanged);
+
+    _lastPlainText = _controller.document.toPlainText();
+    _syncCounters(_lastPlainText);
+  }
+
+  String _fallbackTitle(DocsTemplate template) {
+    final files = ref.read(allMockFilesProvider);
+    final existing = files.where((f) => f.id == widget.fileId);
+    if (existing.isNotEmpty) return existing.first.name;
+    return template.title;
+  }
+
+  void _syncCounters(String plainText) {
+    _wordCount = _calculateWordCount(plainText);
+    _characterCount = plainText.replaceAll('\n', '').length;
+  }
+
+  void _onDocChanged() {
+    final plainText = _controller.document.toPlainText();
+    final changed = plainText != _lastPlainText;
+
+    setState(() {
+      _syncCounters(plainText);
+      if (changed) {
+        _lastPlainText = plainText;
+        _isDirty = true;
+        _isSaving = true;
+      }
+    });
+
+    if (changed) _queueSave();
+  }
+
+  int _calculateWordCount(String plainText) {
+    final tokens = plainText.trim().split(RegExp(r'\s+'));
+    if (tokens.isEmpty || (tokens.length == 1 && tokens.first.isEmpty)) {
+      return 0;
+    }
+    return tokens.length;
+  }
+
+  int get _estimatedPageCount => math.max(1, (_characterCount / 1700).ceil());
+
+  void _queueSave() {
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(seconds: 1), _saveNow);
+  }
+
+  void _persistDraft() {
+    ref
+        .read(docsDraftProvider.notifier)
+        .save(
+          fileId: widget.fileId,
+          title: _titleController.text.trim().isEmpty
+              ? 'Untitled Document'
+              : _titleController.text.trim(),
+          deltaJson: _controller.document.toDelta().toJson(),
+        );
+  }
+
+  void _saveNow() {
+    _persistDraft();
+    if (!mounted) return;
+    setState(() {
+      _isSaving = false;
+      _isDirty = false;
+    });
+  }
+
+  @override
+  void dispose() {
+    _saveDebounce?.cancel();
+    if (_isDirty) _persistDraft();
+    _controller.removeListener(_onDocChanged);
+    _controller.dispose();
+    _focusNode.dispose();
+    _scrollController.dispose();
+    _titleController.dispose();
+    super.dispose();
+  }
+
+  bool _isAttrActive(Attribute<dynamic> attr) {
+    final attrs = _controller.getSelectionStyle().attributes;
+    return attrs[attr.key]?.value == attr.value;
+  }
+
+  void _toggleInline(Attribute<dynamic> attr) {
+    final attrs = _controller.getSelectionStyle().attributes;
+    if (attrs.containsKey(attr.key)) {
+      _controller.formatSelection(Attribute.clone(attr, null));
+    } else {
+      _controller.formatSelection(attr);
+    }
+  }
+
+  void _clearFormatting() {
+    for (final Attribute<dynamic> attr in [
+      Attribute.bold,
+      Attribute.italic,
+      Attribute.underline,
+      Attribute.strikeThrough,
+      Attribute.color,
+      Attribute.background,
+      Attribute.size,
+      Attribute.font,
+      Attribute.link,
+      Attribute.blockQuote,
+      Attribute.header,
+      Attribute.list,
+      Attribute.align,
+      Attribute.indent,
+      Attribute.lineHeight,
+    ]) {
+      _controller.formatSelection(Attribute.clone(attr, null));
+    }
+  }
+
+  Future<void> _pickFontSize() async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        final current =
+            _controller
+                .getSelectionStyle()
+                .attributes[Attribute.size.key]
+                ?.value
+                ?.toString() ??
+            '14';
+        return SafeArea(
+          child: ListView(
+            children: _fontSizes
+                .map(
+                  (size) => ListTile(
+                    title: Text(
+                      size,
+                      style: GoogleFonts.spaceMono(
+                        fontWeight: FontWeight.bold,
+                        color: current == size
+                            ? Theme.of(context).colorScheme.secondary
+                            : Theme.of(context).colorScheme.onSurface,
+                      ),
+                    ),
+                    onTap: () => Navigator.of(context).pop(size),
+                  ),
+                )
+                .toList(),
+          ),
+        );
+      },
+    );
+    if (selected != null) {
+      _controller.formatSelection(SizeAttribute(selected));
+    }
+  }
+
+  Future<void> _insertLink() async {
+    final linkController = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          'Insert Link',
+          style: GoogleFonts.spaceMono(fontWeight: FontWeight.bold),
+        ),
+        content: TextField(
+          controller: linkController,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: 'https://example.com'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(linkController.text),
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    if (value == null || value.trim().isEmpty) return;
+    final link = value.trim();
+    if (_controller.selection.isCollapsed) {
+      final offset = _controller.selection.baseOffset;
+      _controller.replaceText(
+        offset,
+        0,
+        link,
+        TextSelection.collapsed(offset: offset + link.length),
+      );
+      _controller.updateSelection(
+        TextSelection(baseOffset: offset, extentOffset: offset + link.length),
+        ChangeSource.local,
+      );
+    }
+    _controller.formatSelection(LinkAttribute(link));
+  }
+
+  void _insertDivider() {
+    final offset = _controller.selection.baseOffset;
+    _controller.replaceText(
+      offset,
+      0,
+      '\n--------------------\n',
+      TextSelection.collapsed(offset: offset + 22),
+    );
+  }
+
+  void _applyHeader(Attribute<int?>? header) {
+    _controller.formatSelection(
+      header ?? Attribute.clone(Attribute.header, null),
+    );
+  }
+
+  void _showActionSnack(String action) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('$action (mock action in Phase 2)')));
+  }
+
+  String _hex(Color color) {
+    final r = color.r.toInt().toRadixString(16).padLeft(2, '0');
+    final g = color.g.toInt().toRadixString(16).padLeft(2, '0');
+    final b = color.b.toInt().toRadixString(16).padLeft(2, '0');
+    return '#${r.toUpperCase()}${g.toUpperCase()}${b.toUpperCase()}';
+  }
+
+  Color _parseHexColor(String? value, Color fallback) {
+    if (value == null) return fallback;
+    final normalized = value.trim().replaceAll('#', '');
+    if (normalized.length != 6) return fallback;
+    final parsed = int.tryParse(normalized, radix: 16);
+    if (parsed == null) return fallback;
+    return Color(0xFF000000 | parsed);
+  }
+
+  Size _scaledPageSize() {
+    final base = _pagePreset.size;
+    final oriented = _pageOrientation == _PageOrientation.portrait
+        ? base
+        : Size(base.height, base.width);
+    return Size(oriented.width * _zoom, oriented.height * _zoom);
+  }
+
+  double _horizontalPagePadding(double pageWidth) {
+    final scaled = _marginPreset.horizontal * _zoom;
+    return math.min(pageWidth * 0.22, math.max(26, scaled));
+  }
+
+  double _verticalPagePadding(double horizontalPadding) =>
+      math.max(34, horizontalPadding * 0.9);
+
+  Widget _buildTitleWidget(Color fg) {
+    if (_titleEditing) {
+      return TextField(
+        controller: _titleController,
+        autofocus: true,
+        style: GoogleFonts.spaceMono(
+          fontSize: 16,
+          fontWeight: FontWeight.bold,
+          color: fg,
+        ),
+        decoration: const InputDecoration(
+          border: InputBorder.none,
+          isDense: true,
+          contentPadding: EdgeInsets.zero,
+        ),
+        onTapOutside: (_) {
+          FocusScope.of(context).unfocus();
+          setState(() => _titleEditing = false);
+          _saveNow();
+        },
+        onSubmitted: (_) {
+          setState(() => _titleEditing = false);
+          _saveNow();
+        },
+      );
+    }
+
+    return InkWell(
+      onTap: () => setState(() => _titleEditing = true),
+      child: Row(
+        children: [
+          Flexible(
+            child: Text(
+              _titleController.text.trim().isEmpty
+                  ? 'Untitled Document'
+                  : _titleController.text.trim(),
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.spaceMono(
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: fg,
+              ),
+            ),
+          ),
+          if (_isDirty)
+            Container(
+              width: 8,
+              height: 8,
+              margin: const EdgeInsets.only(left: 8),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.secondary,
+                shape: BoxShape.circle,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar(BuildContext context, bool wideLayout) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        border: Border(bottom: BorderSide(color: fg, width: 2)),
+      ),
+      child: Row(
+        children: [
+          _HeaderIconButton(
+            icon: Icons.arrow_back,
+            tooltip: 'Back',
+            onTap: () {
+              _saveNow();
+              context.pop();
+            },
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildTitleWidget(fg),
+                const SizedBox(height: 2),
+                Text(
+                  _isSaving ? 'Saving...' : 'Saved locally',
+                  style: GoogleFonts.spaceMono(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: fg.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (wideLayout) _MetricChip(label: '$_wordCount words'),
+          if (wideLayout) const SizedBox(width: 6),
+          if (wideLayout) _MetricChip(label: '$_estimatedPageCount pages'),
+          if (!wideLayout) _MetricChip(label: '$_wordCount'),
+          const SizedBox(width: 6),
+          if (!_focusMode && !wideLayout)
+            _HeaderIconButton(
+              icon: _showInlinePageSettings ? Icons.tune : Icons.tune_outlined,
+              tooltip: 'Page settings',
+              onTap: () => setState(
+                () => _showInlinePageSettings = !_showInlinePageSettings,
+              ),
+            ),
+          _HeaderIconButton(
+            icon: _focusMode
+                ? Icons.center_focus_strong
+                : Icons.center_focus_weak,
+            tooltip: _focusMode ? 'Exit focus mode' : 'Focus mode',
+            onTap: () {
+              setState(() {
+                _focusMode = !_focusMode;
+                if (_focusMode) _showInlinePageSettings = false;
+              });
+            },
+          ),
+          _HeaderIconButton(
+            icon: Icons.share,
+            tooltip: 'Share',
+            onTap: () => _showActionSnack('Share tapped'),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (value) {
+              switch (value) {
+                case 'pdf':
+                  _showActionSnack('Export as PDF');
+                  break;
+                case 'docx':
+                  _showActionSnack('Export as DOCX');
+                  break;
+                case 'rename':
+                  setState(() => _titleEditing = true);
+                  break;
+                case 'delete':
+                  _showActionSnack('Delete');
+                  break;
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'pdf', child: Text('Export as PDF')),
+              PopupMenuItem(value: 'docx', child: Text('Export as DOCX')),
+              PopupMenuItem(value: 'rename', child: Text('Rename')),
+              PopupMenuItem(value: 'delete', child: Text('Delete')),
+            ],
+            child: const _HeaderIconButton(
+              icon: Icons.more_vert,
+              tooltip: 'More',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRibbonTabs(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(bottom: BorderSide(color: fg, width: 1)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: _RibbonTab.values
+              .map(
+                (tab) => Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: _RibbonTabButton(
+                    label: tab.label,
+                    active: _activeRibbon == tab,
+                    onTap: () => setState(() => _activeRibbon = tab),
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRibbonPanel(BuildContext context) {
+    final attrs = _controller.getSelectionStyle().attributes;
+    final activeFont =
+        attrs[Attribute.font.key]?.value?.toString() ?? _fontFamilies.first;
+    final activeSize = attrs[Attribute.size.key]?.value?.toString() ?? '14';
+    final activeLineHeight =
+        attrs[Attribute.lineHeight.key]?.value?.toString() ?? '1.0';
+    final textColor = _parseHexColor(
+      attrs[Attribute.color.key]?.value?.toString(),
+      Colors.black,
+    );
+    final highlightColor = _parseHexColor(
+      attrs[Attribute.background.key]?.value?.toString(),
+      const Color(0xFFFFFF00),
+    );
+
+    List<Widget> groups;
+    switch (_activeRibbon) {
+      case _RibbonTab.text:
+        groups = [
+          _ToolbarGroup(
+            title: 'Style',
+            children: [
+              _ToolIconButton(
+                icon: Icons.format_bold,
+                active: _isAttrActive(Attribute.bold),
+                tooltip: 'Bold',
+                onTap: () => _toggleInline(Attribute.bold),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_italic,
+                active: _isAttrActive(Attribute.italic),
+                tooltip: 'Italic',
+                onTap: () => _toggleInline(Attribute.italic),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_underline,
+                active: _isAttrActive(Attribute.underline),
+                tooltip: 'Underline',
+                onTap: () => _toggleInline(Attribute.underline),
+              ),
+              _ToolIconButton(
+                icon: Icons.strikethrough_s,
+                active: _isAttrActive(Attribute.strikeThrough),
+                tooltip: 'Strikethrough',
+                onTap: () => _toggleInline(Attribute.strikeThrough),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_clear,
+                active: false,
+                tooltip: 'Clear format',
+                onTap: _clearFormatting,
+              ),
+            ],
+          ),
+          _ToolbarGroup(
+            title: 'Colors',
+            children: [
+              NeoColorPicker(
+                label: 'Text',
+                icon: Icons.format_color_text,
+                selectedColor: textColor,
+                colors: _textColors,
+                onSelected: (color) =>
+                    _controller.formatSelection(ColorAttribute(_hex(color))),
+              ),
+              NeoColorPicker(
+                label: 'Highlight',
+                icon: Icons.format_color_fill,
+                selectedColor: highlightColor,
+                colors: _highlightColors,
+                onSelected: (color) => _controller.formatSelection(
+                  BackgroundAttribute(_hex(color)),
+                ),
+              ),
+            ],
+          ),
+        ];
+        break;
+      case _RibbonTab.styles:
+        groups = [
+          _ToolbarGroup(
+            title: 'Typography',
+            children: [
+              _ToolDropdown(
+                value: activeFont,
+                tooltip: 'Font family',
+                width: 150,
+                items: _fontFamilies,
+                onChanged: (value) {
+                  if (value == null) return;
+                  if (value == 'Default') {
+                    _controller.formatSelection(
+                      Attribute.clone(Attribute.font, null),
+                    );
+                  } else {
+                    _controller.formatSelection(FontAttribute(value));
+                  }
+                },
+              ),
+              _ToolTextButton(
+                label: activeSize,
+                tooltip: 'Font size',
+                onTap: _pickFontSize,
+              ),
+            ],
+          ),
+          _ToolbarGroup(
+            title: 'Headings',
+            children: [
+              _ToolIconButton(
+                icon: Icons.looks_one_outlined,
+                active: _isAttrActive(Attribute.h1),
+                tooltip: 'Heading 1',
+                onTap: () => _applyHeader(Attribute.h1),
+              ),
+              _ToolIconButton(
+                icon: Icons.looks_two_outlined,
+                active: _isAttrActive(Attribute.h2),
+                tooltip: 'Heading 2',
+                onTap: () => _applyHeader(Attribute.h2),
+              ),
+              _ToolIconButton(
+                icon: Icons.looks_3_outlined,
+                active: _isAttrActive(Attribute.h3),
+                tooltip: 'Heading 3',
+                onTap: () => _applyHeader(Attribute.h3),
+              ),
+              _ToolTextButton(
+                label: 'Normal',
+                tooltip: 'Paragraph style',
+                onTap: () => _applyHeader(null),
+              ),
+            ],
+          ),
+        ];
+        break;
+      case _RibbonTab.paragraph:
+        groups = [
+          _ToolbarGroup(
+            title: 'Alignment',
+            children: [
+              _ToolIconButton(
+                icon: Icons.format_align_left,
+                active: _isAttrActive(Attribute.leftAlignment),
+                tooltip: 'Align left',
+                onTap: () =>
+                    _controller.formatSelection(Attribute.leftAlignment),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_align_center,
+                active: _isAttrActive(Attribute.centerAlignment),
+                tooltip: 'Align center',
+                onTap: () =>
+                    _controller.formatSelection(Attribute.centerAlignment),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_align_right,
+                active: _isAttrActive(Attribute.rightAlignment),
+                tooltip: 'Align right',
+                onTap: () =>
+                    _controller.formatSelection(Attribute.rightAlignment),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_align_justify,
+                active: _isAttrActive(Attribute.justifyAlignment),
+                tooltip: 'Align justify',
+                onTap: () =>
+                    _controller.formatSelection(Attribute.justifyAlignment),
+              ),
+            ],
+          ),
+          _ToolbarGroup(
+            title: 'Spacing & Indent',
+            children: [
+              _ToolDropdown(
+                value: _lineSpacings.contains(double.tryParse(activeLineHeight))
+                    ? activeLineHeight
+                    : _lineSpacings.first.toString(),
+                tooltip: 'Line spacing',
+                width: 82,
+                items: _lineSpacings.map((e) => e.toString()).toList(),
+                onChanged: (value) {
+                  final parsed = double.tryParse(value ?? '');
+                  if (parsed != null) {
+                    _controller.formatSelection(
+                      LineHeightAttribute(lineHeight: parsed),
+                    );
+                  }
+                },
+              ),
+              _ToolIconButton(
+                icon: Icons.format_indent_increase,
+                active: false,
+                tooltip: 'Indent',
+                onTap: () => _controller.indentSelection(true),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_indent_decrease,
+                active: false,
+                tooltip: 'Outdent',
+                onTap: () => _controller.indentSelection(false),
+              ),
+            ],
+          ),
+        ];
+        break;
+      case _RibbonTab.insert:
+        groups = [
+          _ToolbarGroup(
+            title: 'Lists',
+            children: [
+              _ToolIconButton(
+                icon: Icons.format_list_bulleted,
+                active: _isAttrActive(Attribute.ul),
+                tooltip: 'Bulleted list',
+                onTap: () => _controller.formatSelection(Attribute.ul),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_list_numbered,
+                active: _isAttrActive(Attribute.ol),
+                tooltip: 'Numbered list',
+                onTap: () => _controller.formatSelection(Attribute.ol),
+              ),
+              _ToolIconButton(
+                icon: Icons.checklist,
+                active:
+                    _isAttrActive(Attribute.unchecked) ||
+                    _isAttrActive(Attribute.checked),
+                tooltip: 'Checklist',
+                onTap: () => _controller.formatSelection(Attribute.unchecked),
+              ),
+              _ToolIconButton(
+                icon: Icons.format_quote,
+                active: _isAttrActive(Attribute.blockQuote),
+                tooltip: 'Quote',
+                onTap: () => _controller.formatSelection(Attribute.blockQuote),
+              ),
+            ],
+          ),
+          _ToolbarGroup(
+            title: 'Insert',
+            children: [
+              _ToolIconButton(
+                icon: Icons.horizontal_rule,
+                active: false,
+                tooltip: 'Divider',
+                onTap: _insertDivider,
+              ),
+              _ToolIconButton(
+                icon: Icons.link,
+                active: false,
+                tooltip: 'Link',
+                onTap: _insertLink,
+              ),
+            ],
+          ),
+        ];
+        break;
+    }
+
+    return Container(
+      height: 108,
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: Theme.of(context).colorScheme.onSurface,
+            width: 2,
+          ),
+        ),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: groups),
+      ),
+    );
+  }
+
+  Widget _buildInlinePageSettings(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          border: Border(bottom: BorderSide(color: fg, width: 2)),
+        ),
+        child: _PageSettingsControls(
+          compact: true,
+          pagePreset: _pagePreset,
+          pageOrientation: _pageOrientation,
+          marginPreset: _marginPreset,
+          zoom: _zoom,
+          showRuler: _showRuler,
+          showPageShadow: _showPageShadow,
+          focusMode: _focusMode,
+          wordCount: _wordCount,
+          pageCount: _estimatedPageCount,
+          onPagePresetChanged: (value) => setState(() => _pagePreset = value),
+          onPageOrientationChanged: (value) =>
+              setState(() => _pageOrientation = value),
+          onMarginPresetChanged: (value) =>
+              setState(() => _marginPreset = value),
+          onZoomChanged: (value) =>
+              setState(() => _zoom = value.clamp(0.75, 1.5)),
+          onShowRulerChanged: (value) => setState(() => _showRuler = value),
+          onShowPageShadowChanged: (value) =>
+              setState(() => _showPageShadow = value),
+          onFocusModeChanged: (value) => setState(() => _focusMode = value),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditorWorkspace(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.secondary;
+    final workspaceBg = Theme.of(context).scaffoldBackgroundColor;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final pageSize = _scaledPageSize();
+        final availableWidth = math.max(320.0, constraints.maxWidth - 48);
+        final pageWidth = math.min(availableWidth, pageSize.width);
+        final pageHeight = math.max(
+          pageSize.height,
+          constraints.maxHeight - 48,
+        );
+        final horizontalPadding = _horizontalPagePadding(pageWidth);
+        final verticalPadding = _verticalPagePadding(horizontalPadding);
+
+        return Container(
+          width: double.infinity,
+          color: workspaceBg,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              _focusMode ? 14 : 24,
+              _focusMode ? 14 : 24,
+              _focusMode ? 14 : 24,
+              40,
+            ),
+            child: Center(
+              child: Column(
+                children: [
+                  if (_showRuler && !_focusMode)
+                    _PageRuler(
+                      width: pageWidth,
+                      margin: horizontalPadding,
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  if (_showRuler && !_focusMode) const SizedBox(height: 10),
+                  Container(
+                    width: pageWidth,
+                    constraints: BoxConstraints(minHeight: pageHeight),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border.all(
+                        color: const Color(0xFFE0E0E0),
+                        width: 1,
+                      ),
+                      boxShadow: _showPageShadow
+                          ? const [
+                              BoxShadow(
+                                color: Color(0x26000000),
+                                offset: Offset(4, 4),
+                                blurRadius: 0,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Theme(
+                      data: Theme.of(context).copyWith(
+                        textSelectionTheme: TextSelectionThemeData(
+                          cursorColor: accent,
+                          selectionColor: accent.withValues(alpha: 0.35),
+                          selectionHandleColor: accent,
+                        ),
+                      ),
+                      child: QuillEditor(
+                        controller: _controller,
+                        focusNode: _focusNode,
+                        scrollController: _scrollController,
+                        config: QuillEditorConfig(
+                          placeholder: 'Start typing...',
+                          scrollable: true,
+                          padding: EdgeInsets.fromLTRB(
+                            horizontalPadding,
+                            verticalPadding,
+                            horizontalPadding,
+                            verticalPadding,
+                          ),
+                          autoFocus: false,
+                          expands: false,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildSidePanel(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Container(
+      width: 300,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(left: BorderSide(color: fg, width: 2)),
+      ),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
+      child: SingleChildScrollView(
+        child: _PageSettingsControls(
+          compact: false,
+          pagePreset: _pagePreset,
+          pageOrientation: _pageOrientation,
+          marginPreset: _marginPreset,
+          zoom: _zoom,
+          showRuler: _showRuler,
+          showPageShadow: _showPageShadow,
+          focusMode: _focusMode,
+          wordCount: _wordCount,
+          pageCount: _estimatedPageCount,
+          onPagePresetChanged: (value) => setState(() => _pagePreset = value),
+          onPageOrientationChanged: (value) =>
+              setState(() => _pageOrientation = value),
+          onMarginPresetChanged: (value) =>
+              setState(() => _marginPreset = value),
+          onZoomChanged: (value) =>
+              setState(() => _zoom = value.clamp(0.75, 1.5)),
+          onShowRulerChanged: (value) => setState(() => _showRuler = value),
+          onShowPageShadowChanged: (value) =>
+              setState(() => _showPageShadow = value),
+          onFocusModeChanged: (value) => setState(() => _focusMode = value),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBar(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final zoomLabel = '${(_zoom * 100).round()}%';
+    return Container(
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(top: BorderSide(color: fg, width: 2)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${_pagePreset.label} • ${_pageOrientation.label} • ${_marginPreset.label} margins • $zoomLabel',
+              style: GoogleFonts.spaceMono(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                color: fg.withValues(alpha: 0.78),
+              ),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            '$_characterCount chars',
+            style: GoogleFonts.spaceMono(
+              fontSize: 10,
+              fontWeight: FontWeight.bold,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wideLayout = MediaQuery.sizeOf(context).width >= 1180;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildTopBar(context, wideLayout),
+            if (!_focusMode) _buildRibbonTabs(context),
+            if (!_focusMode) _buildRibbonPanel(context),
+            if (!_focusMode && !wideLayout)
+              AnimatedCrossFade(
+                duration: const Duration(milliseconds: 220),
+                firstChild: const SizedBox.shrink(),
+                secondChild: _buildInlinePageSettings(context),
+                crossFadeState: _showInlinePageSettings
+                    ? CrossFadeState.showSecond
+                    : CrossFadeState.showFirst,
+              ),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(child: _buildEditorWorkspace(context)),
+                  if (wideLayout && !_focusMode) _buildSidePanel(context),
+                ],
+              ),
+            ),
+            if (!_focusMode) _buildStatusBar(context),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onTap;
+
+  const _HeaderIconButton({
+    required this.icon,
+    required this.tooltip,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Tooltip(
+      message: tooltip,
+      textStyle: GoogleFonts.spaceMono(fontSize: 10, color: Colors.white),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: 36,
+          height: 36,
+          margin: const EdgeInsets.only(right: 4),
+          decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+          child: Icon(icon, size: 18, color: fg),
+        ),
+      ),
+    );
+  }
+}
+
+class _MetricChip extends StatelessWidget {
+  final String label;
+
+  const _MetricChip({required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+      child: Text(
+        label,
+        style: GoogleFonts.spaceMono(
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          color: fg,
+        ),
+      ),
+    );
+  }
+}
+
+class _RibbonTabButton extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _RibbonTabButton({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final accent = Theme.of(context).colorScheme.secondary;
+    return InkWell(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? accent : Colors.transparent,
+          border: Border.all(color: fg, width: 1),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.spaceMono(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: active ? Colors.black : fg,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolbarGroup extends StatelessWidget {
+  final String title;
+  final List<Widget> children;
+
+  const _ToolbarGroup({required this.title, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Container(
+      margin: const EdgeInsets.only(right: 10),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+      decoration: BoxDecoration(
+        border: Border.all(color: fg.withValues(alpha: 0.45), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title.toUpperCase(),
+            style: GoogleFonts.spaceMono(
+              fontSize: 9,
+              fontWeight: FontWeight.bold,
+              color: fg.withValues(alpha: 0.7),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(children: children),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolIconButton extends StatelessWidget {
+  final IconData icon;
+  final bool active;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _ToolIconButton({
+    required this.icon,
+    required this.active,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final accent = Theme.of(context).colorScheme.secondary;
+    return Tooltip(
+      message: tooltip,
+      textStyle: GoogleFonts.spaceMono(fontSize: 10, color: Colors.white),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: 36,
+          height: 36,
+          margin: const EdgeInsets.only(right: 6),
+          decoration: BoxDecoration(
+            color: active ? accent : Colors.transparent,
+            border: Border.all(color: fg, width: 1),
+          ),
+          child: Icon(icon, size: 18, color: active ? Colors.black : fg),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolTextButton extends StatelessWidget {
+  final String label;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  const _ToolTextButton({
+    required this.label,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Tooltip(
+      message: tooltip,
+      textStyle: GoogleFonts.spaceMono(fontSize: 10, color: Colors.white),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 56),
+          height: 36,
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            style: GoogleFonts.spaceMono(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: fg,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolDropdown extends StatelessWidget {
+  final String value;
+  final String tooltip;
+  final List<String> items;
+  final ValueChanged<String?> onChanged;
+  final double width;
+
+  const _ToolDropdown({
+    required this.value,
+    required this.tooltip,
+    required this.items,
+    required this.onChanged,
+    this.width = 130,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Tooltip(
+      message: tooltip,
+      textStyle: GoogleFonts.spaceMono(fontSize: 10, color: Colors.white),
+      child: Container(
+        width: width,
+        height: 36,
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+        child: DropdownButton<String>(
+          value: items.contains(value) ? value : items.first,
+          isExpanded: true,
+          elevation: 1,
+          underline: const SizedBox.shrink(),
+          icon: Icon(Icons.arrow_drop_down, color: fg),
+          style: GoogleFonts.spaceMono(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: fg,
+          ),
+          items: items
+              .map(
+                (item) => DropdownMenuItem(
+                  value: item,
+                  child: Text(item, overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: onChanged,
+        ),
+      ),
+    );
+  }
+}
+
+class NeoColorPicker extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final Color selectedColor;
+  final List<Color> colors;
+  final ValueChanged<Color> onSelected;
+
+  const NeoColorPicker({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.selectedColor,
+    required this.colors,
+    required this.onSelected,
+  });
+
+  Future<void> _openPicker(BuildContext context) async {
+    final button = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.of(context).context.findRenderObject() as RenderBox?;
+    if (button == null || overlay == null) return;
+
+    final topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
+    final bottomRight = button.localToGlobal(
+      button.size.bottomRight(Offset.zero),
+      ancestor: overlay,
+    );
+
+    final selected = await showMenu<Color>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromPoints(topLeft, bottomRight),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        PopupMenuItem<Color>(
+          enabled: false,
+          child: SizedBox(
+            width: 4 * 34.0,
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: colors
+                  .map(
+                    (c) => _ColorSwatch(
+                      color: c,
+                      selected: c.toARGB32() == selectedColor.toARGB32(),
+                      onTap: () => Navigator.of(context).pop(c),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+        ),
+      ],
+    );
+    if (selected != null) onSelected(selected);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Tooltip(
+      message: '$label Color',
+      textStyle: GoogleFonts.spaceMono(fontSize: 10, color: Colors.white),
+      child: InkWell(
+        onTap: () => _openPicker(context),
+        child: Container(
+          height: 36,
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: GoogleFonts.spaceMono(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: fg,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: selectedColor,
+                  border: Border.all(color: Colors.black, width: 1),
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(Icons.arrow_drop_down, size: 18, color: fg),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ColorSwatch extends StatelessWidget {
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ColorSwatch({
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: color,
+          border: Border.all(
+            color: selected
+                ? Theme.of(context).colorScheme.secondary
+                : Colors.black,
+            width: selected ? 2 : 1,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PageSettingsControls extends StatelessWidget {
+  final bool compact;
+  final _PagePreset pagePreset;
+  final _PageOrientation pageOrientation;
+  final _PageMarginPreset marginPreset;
+  final double zoom;
+  final bool showRuler;
+  final bool showPageShadow;
+  final bool focusMode;
+  final int wordCount;
+  final int pageCount;
+  final ValueChanged<_PagePreset> onPagePresetChanged;
+  final ValueChanged<_PageOrientation> onPageOrientationChanged;
+  final ValueChanged<_PageMarginPreset> onMarginPresetChanged;
+  final ValueChanged<double> onZoomChanged;
+  final ValueChanged<bool> onShowRulerChanged;
+  final ValueChanged<bool> onShowPageShadowChanged;
+  final ValueChanged<bool> onFocusModeChanged;
+
+  const _PageSettingsControls({
+    required this.compact,
+    required this.pagePreset,
+    required this.pageOrientation,
+    required this.marginPreset,
+    required this.zoom,
+    required this.showRuler,
+    required this.showPageShadow,
+    required this.focusMode,
+    required this.wordCount,
+    required this.pageCount,
+    required this.onPagePresetChanged,
+    required this.onPageOrientationChanged,
+    required this.onMarginPresetChanged,
+    required this.onZoomChanged,
+    required this.onShowRulerChanged,
+    required this.onShowPageShadowChanged,
+    required this.onFocusModeChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final accent = Theme.of(context).colorScheme.secondary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.settings_outlined, size: 18, color: fg),
+            const SizedBox(width: 6),
+            Text(
+              'PAGE SETTINGS',
+              style: GoogleFonts.bebasNeue(
+                fontSize: compact ? 24 : 28,
+                letterSpacing: 2,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _SettingsLabel(text: 'Paper size'),
+        const SizedBox(height: 6),
+        DropdownButtonFormField<_PagePreset>(
+          initialValue: pagePreset,
+          isDense: true,
+          decoration: _settingsDecoration(context),
+          items: _PagePreset.values
+              .map(
+                (preset) => DropdownMenuItem(
+                  value: preset,
+                  child: Text(
+                    preset.label,
+                    style: GoogleFonts.spaceMono(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (value) {
+            if (value != null) onPagePresetChanged(value);
+          },
+        ),
+        const SizedBox(height: 10),
+        _SettingsLabel(text: 'Orientation'),
+        const SizedBox(height: 6),
+        Row(
+          children: _PageOrientation.values
+              .map(
+                (orientation) => Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: orientation == _PageOrientation.portrait ? 6 : 0,
+                    ),
+                    child: _SegmentToggle(
+                      label: orientation.label,
+                      active: pageOrientation == orientation,
+                      onTap: () => onPageOrientationChanged(orientation),
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+        const SizedBox(height: 10),
+        _SettingsLabel(text: 'Margins'),
+        const SizedBox(height: 6),
+        DropdownButtonFormField<_PageMarginPreset>(
+          initialValue: marginPreset,
+          isDense: true,
+          decoration: _settingsDecoration(context),
+          items: _PageMarginPreset.values
+              .map(
+                (preset) => DropdownMenuItem(
+                  value: preset,
+                  child: Text(
+                    preset.label,
+                    style: GoogleFonts.spaceMono(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (value) {
+            if (value != null) onMarginPresetChanged(value);
+          },
+        ),
+        const SizedBox(height: 10),
+        _SettingsLabel(text: 'Zoom'),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            _MiniSquareButton(
+              icon: Icons.remove,
+              onTap: () => onZoomChanged(zoom - 0.05),
+            ),
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 7,
+                  ),
+                  overlayShape: SliderComponentShape.noOverlay,
+                ),
+                child: Slider(
+                  min: 0.75,
+                  max: 1.5,
+                  value: zoom.clamp(0.75, 1.5),
+                  activeColor: accent,
+                  inactiveColor: fg.withValues(alpha: 0.25),
+                  onChanged: onZoomChanged,
+                ),
+              ),
+            ),
+            _MiniSquareButton(
+              icon: Icons.add,
+              onTap: () => onZoomChanged(zoom + 0.05),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '${(zoom * 100).round()}%',
+              style: GoogleFonts.spaceMono(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _SettingsSwitchRow(
+          label: 'Show ruler',
+          value: showRuler,
+          onChanged: onShowRulerChanged,
+        ),
+        _SettingsSwitchRow(
+          label: 'Page shadow',
+          value: showPageShadow,
+          onChanged: onShowPageShadowChanged,
+        ),
+        _SettingsSwitchRow(
+          label: 'Focus mode',
+          value: focusMode,
+          onChanged: onFocusModeChanged,
+        ),
+        const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            border: Border.all(color: fg.withValues(alpha: 0.35), width: 1),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Document Stats',
+                style: GoogleFonts.spaceMono(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: fg.withValues(alpha: 0.75),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '$wordCount words • $pageCount pages',
+                style: GoogleFonts.spaceMono(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  InputDecoration _settingsDecoration(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return InputDecoration(
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
+        borderSide: BorderSide(color: fg, width: 1),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
+        borderSide: BorderSide(color: fg, width: 1),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.zero,
+        borderSide: BorderSide(color: fg, width: 2),
+      ),
+    );
+  }
+}
+
+class _SettingsLabel extends StatelessWidget {
+  final String text;
+
+  const _SettingsLabel({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Text(
+      text.toUpperCase(),
+      style: GoogleFonts.spaceMono(
+        fontSize: 10,
+        fontWeight: FontWeight.bold,
+        color: fg.withValues(alpha: 0.72),
+      ),
+    );
+  }
+}
+
+class _SegmentToggle extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _SegmentToggle({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final accent = Theme.of(context).colorScheme.secondary;
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: active ? accent : Colors.transparent,
+          border: Border.all(color: fg, width: 1),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.spaceMono(
+            fontSize: 11,
+            fontWeight: FontWeight.bold,
+            color: active ? Colors.black : fg,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniSquareButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+
+  const _MiniSquareButton({required this.icon, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+        child: Icon(icon, size: 14, color: fg),
+      ),
+    );
+  }
+}
+
+class _SettingsSwitchRow extends StatelessWidget {
+  final String label;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const _SettingsSwitchRow({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: GoogleFonts.spaceMono(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: fg,
+            ),
+          ),
+        ),
+        Switch.adaptive(value: value, onChanged: onChanged),
+      ],
+    );
+  }
+}
+
+class _PageRuler extends StatelessWidget {
+  final double width;
+  final double margin;
+  final Color color;
+
+  const _PageRuler({
+    required this.width,
+    required this.margin,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: width,
+      height: 28,
+      decoration: BoxDecoration(
+        color: const Color(0xFFFCFCFC),
+        border: Border.all(color: const Color(0xFFE5E5E5), width: 1),
+      ),
+      child: CustomPaint(
+        painter: _RulerPainter(
+          color: color,
+          leftMargin: margin,
+          rightMargin: margin,
+        ),
+      ),
+    );
+  }
+}
+
+class _RulerPainter extends CustomPainter {
+  final Color color;
+  final double leftMargin;
+  final double rightMargin;
+
+  const _RulerPainter({
+    required this.color,
+    required this.leftMargin,
+    required this.rightMargin,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final linePaint = Paint()
+      ..color = color.withValues(alpha: 0.35)
+      ..strokeWidth = 1;
+    final marginPaint = Paint()
+      ..color = color.withValues(alpha: 0.7)
+      ..strokeWidth = 1.5;
+
+    canvas.drawLine(
+      Offset(0, size.height - 1),
+      Offset(size.width, size.height - 1),
+      linePaint,
+    );
+
+    for (double x = 0; x <= size.width; x += 16) {
+      final major = (x % 80).abs() < 0.001;
+      final medium = (x % 40).abs() < 0.001;
+      final tick = major ? 10.0 : (medium ? 7.0 : 4.0);
+      canvas.drawLine(
+        Offset(x, size.height - 1),
+        Offset(x, size.height - 1 - tick),
+        linePaint,
+      );
+    }
+
+    final right = math.max(0.0, size.width - rightMargin);
+    canvas.drawLine(
+      Offset(leftMargin, size.height - 1),
+      Offset(leftMargin, 2),
+      marginPaint,
+    );
+    canvas.drawLine(
+      Offset(right, size.height - 1),
+      Offset(right, 2),
+      marginPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _RulerPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.leftMargin != leftMargin ||
+        oldDelegate.rightMargin != rightMargin;
+  }
+}
+
+const _textColors = <Color>[
+  Colors.black,
+  Colors.white,
+  Colors.red,
+  Colors.blue,
+  Colors.green,
+  Colors.yellow,
+  Colors.orange,
+  Colors.purple,
+  Colors.pink,
+  Colors.cyan,
+  Colors.brown,
+  Colors.grey,
+];
+
+const _highlightColors = <Color>[
+  Color(0xFFFFFF00),
+  Color(0xFF00FFFF),
+  Color(0xFFFFA500),
+  Color(0xFF90EE90),
+  Color(0xFFFFC0CB),
+  Color(0xFFD8BFD8),
+  Color(0xFFD3D3D3),
+  Color(0xFFADD8E6),
+];

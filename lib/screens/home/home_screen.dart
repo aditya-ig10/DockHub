@@ -4,7 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/constants.dart';
 import '../../models/app_type.dart';
-import '../../widgets/neo_bottom_nav.dart';
+import '../../widgets/neo_floating_nav.dart';
 
 class HomeShell extends StatelessWidget {
   final Widget child;
@@ -44,11 +44,7 @@ class HomeShell extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const SizedBox(height: 12),
-            Container(
-              width: 60,
-              height: 4,
-              color: border,
-            ),
+            Container(width: 60, height: 4, color: border),
             const SizedBox(height: 14),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -70,7 +66,11 @@ class HomeShell extends StatelessWidget {
                 type: t,
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  context.push('/templates/${t.name}');
+                  if (t == AppType.docs) {
+                    context.push('/templates/${t.name}');
+                  } else {
+                    context.push('/coming-soon/${t.name}');
+                  }
                 },
               ),
             const SizedBox(height: 12),
@@ -84,8 +84,11 @@ class HomeShell extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final shadow = Theme.of(context).shadowColor;
+    final accent = Theme.of(context).colorScheme.secondary;
     final fg = Theme.of(context).colorScheme.onSurface;
     final idx = _currentIndex;
+    final screenWidth = MediaQuery.of(context).size.width;
 
     return Scaffold(
       body: Column(
@@ -98,7 +101,8 @@ class HomeShell extends StatelessWidget {
             child: SafeArea(
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                 child: Row(
                   children: [
                     Text(
@@ -121,7 +125,7 @@ class HomeShell extends StatelessWidget {
                         height: 36,
                         margin: const EdgeInsets.only(left: 4),
                         decoration: BoxDecoration(
-                          color: AppColors.accent,
+                          color: accent,
                           border: Border.all(color: border, width: 2),
                         ),
                         alignment: Alignment.center,
@@ -140,34 +144,52 @@ class HomeShell extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(child: child),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 90),
+                    child: child,
+                  ),
+                ),
+                Positioned(
+                  left: screenWidth * 0.10,
+                  right: screenWidth * 0.10,
+                  bottom: 16,
+                  child: NeoFloatingNav(
+                    currentIndex: idx,
+                    onTap: (i) => _onTap(context, i),
+                  ),
+                ),
+                Positioned(
+                  right: 16,
+                  bottom: 88,
+                  child: GestureDetector(
+                    onTap: () => _showCreateSheet(context),
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: accent,
+                        border: Border.all(color: border, width: 2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: shadow,
+                            offset: const Offset(4, 4),
+                            blurRadius: 0,
+                          ),
+                        ],
+                      ),
+                      child: const Icon(Icons.add,
+                          size: 28, color: Colors.black),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
-      ),
-      floatingActionButton: _buildFab(context),
-      bottomNavigationBar: NeoBottomNav(
-        currentIndex: idx,
-        onTap: (i) => _onTap(context, i),
-      ),
-    );
-  }
-
-  Widget _buildFab(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final shadow = isDark ? AppColors.darkShadow : AppColors.lightShadow;
-    return GestureDetector(
-      onTap: () => _showCreateSheet(context),
-      child: Container(
-        width: 56,
-        height: 56,
-        decoration: BoxDecoration(
-          color: AppColors.accent,
-          border: Border.all(color: border, width: 2),
-          boxShadow: [
-            BoxShadow(color: shadow, offset: const Offset(4, 4), blurRadius: 0),
-          ],
-        ),
-        child: const Icon(Icons.add, size: 28, color: Colors.black),
       ),
     );
   }

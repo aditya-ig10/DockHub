@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'accent_colors.dart';
 import 'constants.dart';
 
 class AppTheme {
@@ -9,91 +10,53 @@ class AppTheme {
     final mono = GoogleFonts.spaceMonoTextTheme();
     return TextTheme(
       displayLarge: bebas.displayLarge?.copyWith(
-        color: fg,
-        fontSize: 72,
-        letterSpacing: 6,
-        height: 1,
-      ),
+          color: fg, fontSize: 72, letterSpacing: 6, height: 1),
       displayMedium: bebas.displayMedium?.copyWith(
-        color: fg,
-        fontSize: 56,
-        letterSpacing: 4,
-        height: 1,
-      ),
+          color: fg, fontSize: 56, letterSpacing: 4, height: 1),
       displaySmall: bebas.displaySmall?.copyWith(
-        color: fg,
-        fontSize: 40,
-        letterSpacing: 3,
-        height: 1,
-      ),
-      headlineLarge: bebas.headlineLarge?.copyWith(
-        color: fg,
-        fontSize: 34,
-        letterSpacing: 2,
-      ),
-      headlineMedium: bebas.headlineMedium?.copyWith(
-        color: fg,
-        fontSize: 28,
-        letterSpacing: 2,
-      ),
-      headlineSmall: bebas.headlineSmall?.copyWith(
-        color: fg,
-        fontSize: 22,
-        letterSpacing: 1.5,
-      ),
-      titleLarge: bebas.titleLarge?.copyWith(
-        color: fg,
-        fontSize: 20,
-        letterSpacing: 1.5,
-      ),
-      titleMedium: mono.titleMedium?.copyWith(
-        color: fg,
-        fontWeight: FontWeight.bold,
-        fontSize: 16,
-      ),
-      titleSmall: mono.titleSmall?.copyWith(
-        color: fg,
-        fontWeight: FontWeight.bold,
-        fontSize: 14,
-      ),
+          color: fg, fontSize: 40, letterSpacing: 3, height: 1),
+      headlineLarge: bebas.headlineLarge
+          ?.copyWith(color: fg, fontSize: 34, letterSpacing: 2),
+      headlineMedium: bebas.headlineMedium
+          ?.copyWith(color: fg, fontSize: 28, letterSpacing: 2),
+      headlineSmall: bebas.headlineSmall
+          ?.copyWith(color: fg, fontSize: 22, letterSpacing: 1.5),
+      titleLarge:
+          bebas.titleLarge?.copyWith(color: fg, fontSize: 20, letterSpacing: 1.5),
+      titleMedium: mono.titleMedium
+          ?.copyWith(color: fg, fontWeight: FontWeight.bold, fontSize: 16),
+      titleSmall: mono.titleSmall
+          ?.copyWith(color: fg, fontWeight: FontWeight.bold, fontSize: 14),
       bodyLarge: mono.bodyLarge?.copyWith(color: fg, fontSize: 15),
       bodyMedium: mono.bodyMedium?.copyWith(color: fg, fontSize: 14),
       bodySmall: mono.bodySmall?.copyWith(color: fg, fontSize: 12),
       labelLarge: mono.labelLarge?.copyWith(
-        color: fg,
-        fontWeight: FontWeight.bold,
-        fontSize: 14,
-        letterSpacing: 1,
-      ),
+          color: fg, fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 1),
       labelMedium: mono.labelMedium?.copyWith(
-        color: fg,
-        fontWeight: FontWeight.bold,
-        fontSize: 12,
-        letterSpacing: 1,
-      ),
+          color: fg, fontWeight: FontWeight.bold, fontSize: 12, letterSpacing: 1),
       labelSmall: mono.labelSmall?.copyWith(
-        color: fg,
-        fontWeight: FontWeight.bold,
-        fontSize: 10,
-        letterSpacing: 1,
-      ),
+          color: fg, fontWeight: FontWeight.bold, fontSize: 10, letterSpacing: 1),
     );
   }
 
-  static ThemeData light() {
+  static ThemeData light({AccentOption accent = AccentOptions.yellow}) {
     const fg = AppColors.lightPrimary;
     const bg = AppColors.lightBg;
     const surface = AppColors.lightSurface;
     const border = AppColors.lightBorder;
+    final accentColor = accent.lightColor;
+    const shadow = AppColors.lightShadow;
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.light,
       scaffoldBackgroundColor: bg,
-      colorScheme: const ColorScheme.light(
+      shadowColor: shadow,
+      colorScheme: ColorScheme.light(
         primary: fg,
-        onPrimary: AppColors.accent,
-        secondary: AppColors.accent,
-        onSecondary: fg,
+        onPrimary: accentColor,
+        secondary: accentColor,
+        onSecondary: Colors.black,
+        tertiary: accentColor,
         surface: surface,
         onSurface: fg,
         error: AppColors.lightError,
@@ -120,7 +83,7 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           backgroundColor: fg,
-          foregroundColor: AppColors.accent,
+          foregroundColor: accentColor,
           elevation: 0,
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.zero,
@@ -147,9 +110,9 @@ class AppTheme {
           borderRadius: BorderRadius.zero,
           borderSide: BorderSide(color: border, width: 2),
         ),
-        focusedBorder: const OutlineInputBorder(
+        focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.zero,
-          borderSide: BorderSide(color: AppColors.accent, width: 3),
+          borderSide: BorderSide(color: accentColor, width: 3),
         ),
         errorBorder: const OutlineInputBorder(
           borderRadius: BorderRadius.zero,
@@ -160,8 +123,8 @@ class AppTheme {
           borderSide: BorderSide(color: AppColors.lightError, width: 3),
         ),
         labelStyle: GoogleFonts.spaceMono(color: fg, fontSize: 13),
-        hintStyle:
-            GoogleFonts.spaceMono(color: fg.withValues(alpha: 0.5), fontSize: 14),
+        hintStyle: GoogleFonts.spaceMono(
+            color: fg.withValues(alpha: 0.5), fontSize: 14),
         errorStyle:
             GoogleFonts.spaceMono(color: AppColors.lightError, fontSize: 12),
       ),
@@ -181,27 +144,29 @@ class AppTheme {
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.all(fg),
         trackColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected)
-                ? AppColors.accent
-                : surface),
+            states.contains(WidgetState.selected) ? accentColor : surface),
       ),
     );
   }
 
-  static ThemeData dark() {
+  static ThemeData dark({AccentOption accent = AccentOptions.yellow}) {
     const fg = AppColors.darkPrimary;
     const bg = AppColors.darkBg;
     const surface = AppColors.darkSurface;
     const border = AppColors.darkBorder;
+    final accentColor = accent.darkColor;
+    final shadow = accentColor;
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       scaffoldBackgroundColor: bg,
-      colorScheme: const ColorScheme.dark(
+      shadowColor: shadow,
+      colorScheme: ColorScheme.dark(
         primary: fg,
-        onPrimary: AppColors.accent,
-        secondary: AppColors.accent,
+        onPrimary: accentColor,
+        secondary: accentColor,
         onSecondary: Colors.black,
+        tertiary: accentColor,
         surface: surface,
         onSurface: fg,
         error: AppColors.darkError,
@@ -227,7 +192,7 @@ class AppTheme {
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.accent,
+          backgroundColor: accentColor,
           foregroundColor: Colors.black,
           elevation: 0,
           shape: const RoundedRectangleBorder(
@@ -268,8 +233,8 @@ class AppTheme {
           borderSide: BorderSide(color: AppColors.darkError, width: 3),
         ),
         labelStyle: GoogleFonts.spaceMono(color: fg, fontSize: 13),
-        hintStyle:
-            GoogleFonts.spaceMono(color: fg.withValues(alpha: 0.5), fontSize: 14),
+        hintStyle: GoogleFonts.spaceMono(
+            color: fg.withValues(alpha: 0.5), fontSize: 14),
         errorStyle:
             GoogleFonts.spaceMono(color: AppColors.darkError, fontSize: 12),
       ),
@@ -289,9 +254,7 @@ class AppTheme {
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.all(fg),
         trackColor: WidgetStateProperty.resolveWith((states) =>
-            states.contains(WidgetState.selected)
-                ? AppColors.accent
-                : surface),
+            states.contains(WidgetState.selected) ? accentColor : surface),
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../config/accent_colors.dart';
 import '../../config/constants.dart';
 import '../../providers/mock_data_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -15,7 +16,9 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(mockUserProvider);
     final mode = ref.watch(themeModeProvider);
+    final accent = ref.watch(accentProvider);
     final fg = Theme.of(context).colorScheme.onSurface;
+    final accentColor = Theme.of(context).colorScheme.secondary;
 
     return Scaffold(
       appBar: AppBar(
@@ -44,15 +47,7 @@ class SettingsScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'THEME',
-                      style: GoogleFonts.spaceMono(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1,
-                        color: fg.withValues(alpha: 0.6),
-                      ),
-                    ),
+                    _subLabel(context, 'THEME'),
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -62,6 +57,22 @@ class SettingsScreen extends ConsumerWidget {
                         const SizedBox(width: 8),
                         _themeBtn(
                             context, ref, 'SYSTEM', ThemeMode.system, mode),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    _subLabel(context, 'ACCENT COLOR'),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
+                        for (final opt in AccentOptions.all)
+                          _AccentSwatch(
+                            option: opt,
+                            selected: opt.name == accent.name,
+                            onTap: () =>
+                                ref.read(accentProvider.notifier).set(opt),
+                          ),
                       ],
                     ),
                   ],
@@ -82,7 +93,7 @@ class SettingsScreen extends ConsumerWidget {
                               width: 48,
                               height: 48,
                               decoration: BoxDecoration(
-                                color: AppColors.accent,
+                                color: accentColor,
                                 border: Border.all(color: fg, width: 2),
                               ),
                               alignment: Alignment.center,
@@ -159,10 +170,24 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
+  Widget _subLabel(BuildContext context, String label) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Text(
+      label,
+      style: GoogleFonts.spaceMono(
+        fontSize: 11,
+        fontWeight: FontWeight.bold,
+        letterSpacing: 1.5,
+        color: fg.withValues(alpha: 0.6),
+      ),
+    );
+  }
+
   Widget _themeBtn(BuildContext context, WidgetRef ref, String label,
       ThemeMode mode, ThemeMode current) {
     final active = mode == current;
     final fg = Theme.of(context).colorScheme.onSurface;
+    final accent = Theme.of(context).colorScheme.secondary;
     return Expanded(
       child: GestureDetector(
         onTap: () => ref.read(themeModeProvider.notifier).set(mode),
@@ -170,7 +195,7 @@ class SettingsScreen extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(vertical: 12),
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? AppColors.accent : Colors.transparent,
+            color: active ? accent : Colors.transparent,
             border: Border.all(color: fg, width: 2),
           ),
           child: Text(
@@ -224,6 +249,42 @@ class SettingsScreen extends ConsumerWidget {
   }
 }
 
+class _AccentSwatch extends StatelessWidget {
+  final AccentOption option;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _AccentSwatch({
+    required this.option,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final border = isDark ? Colors.white : Colors.black;
+    final color = option.colorFor(Theme.of(context).brightness);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: color,
+          border: Border.all(
+            color: border,
+            width: selected ? 3 : 2,
+          ),
+        ),
+        child: selected
+            ? const Icon(Icons.check, color: Colors.black, size: 20)
+            : null,
+      ),
+    );
+  }
+}
+
 class _Group extends StatelessWidget {
   final String title;
   final Widget child;
@@ -234,7 +295,8 @@ class _Group extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final shadow = isDark ? AppColors.darkShadow : AppColors.lightShadow;
+    final shadow = Theme.of(context).shadowColor;
+    final accent = Theme.of(context).colorScheme.secondary;
     final fg = Theme.of(context).colorScheme.onSurface;
     return Container(
       decoration: BoxDecoration(
@@ -248,10 +310,9 @@ class _Group extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
-              color: AppColors.accent,
+              color: accent,
               border: Border(bottom: BorderSide(color: border, width: 2)),
             ),
             child: Text(

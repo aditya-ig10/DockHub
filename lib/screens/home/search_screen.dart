@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../config/constants.dart';
 import '../../models/app_type.dart';
 import '../../providers/mock_data_provider.dart';
 import '../../widgets/file_list_tile.dart';
@@ -161,7 +160,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? AppColors.accent : Colors.transparent,
+          color: active ? Theme.of(context).colorScheme.secondary : Colors.transparent,
           border: Border.all(color: fg, width: 2),
         ),
         child: Text(

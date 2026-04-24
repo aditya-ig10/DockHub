@@ -73,7 +73,9 @@ class _NavItem extends StatelessWidget {
           margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
-            color: active ? AppColors.accent : Colors.transparent,
+            color: active
+                ? Theme.of(context).colorScheme.secondary
+                : Colors.transparent,
             border: active ? Border.all(color: fg, width: 2) : null,
           ),
           child: Row(

@@ -63,8 +63,9 @@ class FileListTile extends StatelessWidget {
                       ),
                       if (file.starred) ...[
                         const SizedBox(width: 6),
-                        const Icon(Icons.star,
-                            size: 16, color: AppColors.accent),
+                        Icon(Icons.star,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.secondary),
                       ],
                     ],
                   ),

@@ -36,8 +36,7 @@ class _NeoCardState extends State<NeoCard> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = widget.borderColor ??
         (isDark ? AppColors.darkBorder : AppColors.lightBorder);
-    final shadow = widget.shadowColor ??
-        (isDark ? AppColors.darkShadow : AppColors.lightShadow);
+    final shadow = widget.shadowColor ?? Theme.of(context).shadowColor;
     final bg = widget.background ?? Theme.of(context).colorScheme.surface;
 
     final offset = _pressed ? widget.shadowOffset / 2 : widget.shadowOffset;

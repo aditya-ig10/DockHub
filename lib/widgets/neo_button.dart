@@ -38,15 +38,16 @@ class _NeoButtonState extends State<NeoButton> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final shadow = isDark ? AppColors.darkShadow : AppColors.lightShadow;
+    final shadow = Theme.of(context).shadowColor;
+    final accent = Theme.of(context).colorScheme.secondary;
 
     Color bg;
     Color fg;
     Color borderColor = border;
     switch (widget.variant) {
       case NeoButtonVariant.primary:
-        bg = isDark ? AppColors.accent : Colors.black;
-        fg = isDark ? Colors.black : AppColors.accent;
+        bg = isDark ? accent : Colors.black;
+        fg = isDark ? Colors.black : accent;
         break;
       case NeoButtonVariant.secondary:
         bg = isDark ? AppColors.darkSurface : Colors.white;
@@ -58,7 +59,7 @@ class _NeoButtonState extends State<NeoButton> {
         borderColor = isDark ? AppColors.darkError : AppColors.lightError;
         break;
       case NeoButtonVariant.accent:
-        bg = AppColors.accent;
+        bg = accent;
         fg = Colors.black;
         break;
     }

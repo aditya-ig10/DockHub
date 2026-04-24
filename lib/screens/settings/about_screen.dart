@@ -60,7 +60,7 @@ class AboutScreen extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(
                     horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
-                  color: AppColors.accent,
+                  color: Theme.of(context).colorScheme.secondary,
                   border: Border.all(color: border, width: 2),
                 ),
                 child: Text(

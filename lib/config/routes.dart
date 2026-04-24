@@ -11,14 +11,13 @@ import '../screens/docs/docs_editor_screen.dart';
 import '../screens/docs/docs_home_tab.dart';
 import '../screens/docs/docs_template_picker_screen.dart';
 import '../screens/home/home_screen.dart';
+import '../screens/home/coming_soon_screen.dart';
 import '../screens/home/search_screen.dart';
 import '../screens/settings/about_screen.dart';
 import '../screens/settings/profile_screen.dart';
 import '../screens/settings/settings_screen.dart';
-import '../screens/sheets/sheets_editor_screen.dart';
 import '../screens/sheets/sheets_home_tab.dart';
 import '../screens/sheets/sheets_template_picker_screen.dart';
-import '../screens/slides/slides_editor_screen.dart';
 import '../screens/slides/slides_home_tab.dart';
 import '../screens/slides/slides_template_picker_screen.dart';
 
@@ -81,11 +80,14 @@ final appRouter = GoRouter(
         final fileId = state.pathParameters['fileId'] ?? '';
         switch (type) {
           case AppType.docs:
-            return DocsEditorScreen(fileId: fileId);
+            return DocsEditorScreen(
+              fileId: fileId,
+              templateKey: state.uri.queryParameters['template'],
+            );
           case AppType.sheets:
-            return SheetsEditorScreen(fileId: fileId);
+            return const ComingSoonScreen(type: AppType.sheets);
           case AppType.slides:
-            return SlidesEditorScreen(fileId: fileId);
+            return const ComingSoonScreen(type: AppType.slides);
         }
       },
     ),
@@ -101,6 +103,13 @@ final appRouter = GoRouter(
           case AppType.slides:
             return const SlidesTemplatePickerScreen();
         }
+      },
+    ),
+    GoRoute(
+      path: '/coming-soon/:type',
+      builder: (_, state) {
+        final type = AppType.fromString(state.pathParameters['type']);
+        return ComingSoonScreen(type: type);
       },
     ),
     GoRoute(path: '/search', builder: (context, state) => const SearchScreen()),
