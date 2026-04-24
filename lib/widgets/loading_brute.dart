@@ -53,7 +53,9 @@ class _LoadingBruteState extends State<LoadingBrute>
                   width: 16,
                   height: 16,
                   decoration: BoxDecoration(
-                    color: on ? AppColors.accent : Colors.transparent,
+                    color: on
+                        ? Theme.of(context).colorScheme.secondary
+                        : Colors.transparent,
                     border: Border.all(color: border, width: 2),
                   ),
                 );

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../config/constants.dart';
 import '../../models/app_type.dart';
 import '../../widgets/neo_button.dart';
 import '../../widgets/neo_card.dart';
@@ -10,16 +9,23 @@ import '../../widgets/neo_card.dart';
 class _Template {
   final String name;
   final String category;
-  const _Template(this.name, this.category);
+  final String? docsTemplateKey;
+  const _Template(this.name, this.category, {this.docsTemplateKey});
 }
 
-const _templates = [
+const _docsTemplates = [
+  _Template('Blank', 'START', docsTemplateKey: 'BLANK'),
+  _Template('Meeting Notes', 'WORK', docsTemplateKey: 'MEETING NOTES'),
+  _Template('Project Brief', 'WORK', docsTemplateKey: 'PROJECT BRIEF'),
+  _Template('Resume', 'PERSONAL', docsTemplateKey: 'RESUME'),
+  _Template('Letter', 'PERSONAL', docsTemplateKey: 'LETTER'),
+];
+
+const _defaultTemplates = [
   _Template('Blank', 'START'),
-  _Template('Resume', 'PERSONAL'),
   _Template('Budget', 'FINANCE'),
   _Template('Proposal', 'BUSINESS'),
   _Template('Invoice', 'FINANCE'),
-  _Template('Letter', 'PERSONAL'),
   _Template('Pitch Deck', 'BUSINESS'),
   _Template('Report', 'BUSINESS'),
 ];
@@ -31,6 +37,7 @@ class TemplatePickerScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fg = Theme.of(context).colorScheme.onSurface;
+    final templates = type == AppType.docs ? _docsTemplates : _defaultTemplates;
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -76,15 +83,26 @@ class TemplatePickerScreen extends StatelessWidget {
                   crossAxisSpacing: 14,
                   childAspectRatio: 0.78,
                 ),
-                itemCount: _templates.length,
+                itemCount: templates.length,
                 itemBuilder: (_, i) {
-                  final t = _templates[i];
+                  final t = templates[i];
                   return _TemplateCard(
                     template: t,
                     type: type,
                     onUse: () {
                       context.pop();
-                      context.push('/editor/${type.name}/new');
+                      if (type == AppType.docs) {
+                        final fileId =
+                            'new_${DateTime.now().millisecondsSinceEpoch}';
+                        final templateKey = Uri.encodeComponent(
+                          t.docsTemplateKey ?? 'BLANK',
+                        );
+                        context.push(
+                          '/editor/${type.name}/$fileId?template=$templateKey',
+                        );
+                      } else {
+                        context.push('/coming-soon/${type.name}');
+                      }
                     },
                   );
                 },
@@ -132,7 +150,7 @@ class _TemplateCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(
                       horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: AppColors.accent,
+                    color: Theme.of(context).colorScheme.secondary,
                     border: Border.all(color: fg, width: 1.5),
                   ),
                   child: Text(

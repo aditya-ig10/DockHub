@@ -53,11 +53,12 @@ class FileGridCard extends StatelessWidget {
                     ),
                   ),
                   if (file.starred)
-                    const Positioned(
+                    Positioned(
                       top: 8,
                       right: 8,
                       child: Icon(Icons.star,
-                          color: AppColors.accent, size: 20),
+                          color: Theme.of(context).colorScheme.secondary,
+                          size: 20),
                     ),
                 ],
               ),

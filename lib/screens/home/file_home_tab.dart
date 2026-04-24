@@ -29,7 +29,11 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
   }
 
   void _open(DriveFile file) {
-    context.push('/editor/${widget.type.name}/${file.id}');
+    if (widget.type == AppType.docs) {
+      context.push('/editor/${widget.type.name}/${file.id}');
+    } else {
+      context.push('/coming-soon/${widget.type.name}');
+    }
   }
 
   @override
@@ -40,7 +44,7 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
 
     return RefreshIndicator(
       onRefresh: _refresh,
-      color: AppColors.accent,
+      color: Theme.of(context).colorScheme.secondary,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
@@ -149,7 +153,7 @@ class _ViewToggle extends StatelessWidget {
           width: 32,
           height: 32,
           decoration: BoxDecoration(
-            color: active ? AppColors.accent : Colors.transparent,
+            color: active ? Theme.of(context).colorScheme.secondary : Colors.transparent,
             border: Border.all(color: fg, width: 2),
           ),
           child: Icon(icon,

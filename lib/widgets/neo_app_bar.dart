@@ -43,9 +43,8 @@ class NeoAppBar extends StatelessWidget implements PreferredSizeWidget {
                 icon: const Icon(Icons.arrow_back, size: 22),
                 onPressed: () => Navigator.of(context).maybePop(),
               )
-            else if (leading != null)
-              leading!,
-            if (!showBack && leading == null) const SizedBox(width: 8),
+            else
+              leading ?? const SizedBox(width: 8),
             Expanded(
               child: Text(
                 title,

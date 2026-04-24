@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../config/constants.dart';
 import '../../widgets/neo_button.dart';
 import '../../widgets/neo_text_field.dart';
 
@@ -85,7 +84,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 Container(
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: AppColors.accent,
+                    color: Theme.of(context).colorScheme.secondary,
                     border: Border.all(color: Colors.black, width: 3),
                     boxShadow: const [
                       BoxShadow(

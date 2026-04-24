@@ -16,7 +16,8 @@ class ProfileScreen extends ConsumerWidget {
     final fg = Theme.of(context).colorScheme.onSurface;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final shadow = isDark ? AppColors.darkShadow : AppColors.lightShadow;
+    final shadow = Theme.of(context).shadowColor;
+    final accent = Theme.of(context).colorScheme.secondary;
 
     return Scaffold(
       appBar: AppBar(
@@ -34,7 +35,7 @@ class ProfileScreen extends ConsumerWidget {
                 width: 128,
                 height: 128,
                 decoration: BoxDecoration(
-                  color: AppColors.accent,
+                  color: accent,
                   border: Border.all(color: border, width: 3),
                   boxShadow: [
                     BoxShadow(

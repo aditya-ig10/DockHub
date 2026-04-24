@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../config/constants.dart';
 import '../../widgets/neo_button.dart';
 import '../../widgets/neo_text_field.dart';
 
@@ -179,7 +178,9 @@ class _StrengthMeter extends StatelessWidget {
                 margin: EdgeInsets.only(right: i < 3 ? 4 : 0),
                 height: 10,
                 decoration: BoxDecoration(
-                  color: filled ? AppColors.accent : Colors.transparent,
+                  color: filled
+                      ? Theme.of(context).colorScheme.secondary
+                      : Colors.transparent,
                   border: Border.all(color: fg, width: 2),
                 ),
               ),
