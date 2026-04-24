@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/accent_colors.dart';
 import '../../config/constants.dart';
@@ -56,7 +57,12 @@ class SettingsScreen extends ConsumerWidget {
                         _themeBtn(context, ref, 'DARK', ThemeMode.dark, mode),
                         const SizedBox(width: 8),
                         _themeBtn(
-                            context, ref, 'SYSTEM', ThemeMode.system, mode),
+                          context,
+                          ref,
+                          'SYSTEM',
+                          ThemeMode.system,
+                          mode,
+                        ),
                       ],
                     ),
                     const SizedBox(height: 18),
@@ -146,7 +152,12 @@ class SettingsScreen extends ConsumerWidget {
                       label: 'SIGN OUT',
                       fullWidth: true,
                       variant: NeoButtonVariant.danger,
-                      onPressed: () => context.go('/login'),
+                      onPressed: () async {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setBool(AppKeys.sessionActive, false);
+                        if (!context.mounted) return;
+                        context.go('/login');
+                      },
                     ),
                   ],
                 ),
@@ -157,8 +168,12 @@ class SettingsScreen extends ConsumerWidget {
                 child: Column(
                   children: [
                     _tile(context, 'VERSION', 'v${AppStrings.version}'),
-                    _tile(context, 'ABOUT DOCKHUB', '',
-                        onTap: () => context.push('/settings/about')),
+                    _tile(
+                      context,
+                      'ABOUT DOCKHUB',
+                      '',
+                      onTap: () => context.push('/settings/about'),
+                    ),
                     _tile(context, 'SEND FEEDBACK', '', onTap: () {}),
                   ],
                 ),
@@ -183,8 +198,13 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _themeBtn(BuildContext context, WidgetRef ref, String label,
-      ThemeMode mode, ThemeMode current) {
+  Widget _themeBtn(
+    BuildContext context,
+    WidgetRef ref,
+    String label,
+    ThemeMode mode,
+    ThemeMode current,
+  ) {
     final active = mode == current;
     final fg = Theme.of(context).colorScheme.onSurface;
     final accent = Theme.of(context).colorScheme.secondary;
@@ -212,8 +232,12 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Widget _tile(BuildContext context, String title, String trailing,
-      {VoidCallback? onTap}) {
+  Widget _tile(
+    BuildContext context,
+    String title,
+    String trailing, {
+    VoidCallback? onTap,
+  }) {
     final fg = Theme.of(context).colorScheme.onSurface;
     return InkWell(
       onTap: onTap,
@@ -272,10 +296,7 @@ class _AccentSwatch extends StatelessWidget {
         height: 40,
         decoration: BoxDecoration(
           color: color,
-          border: Border.all(
-            color: border,
-            width: selected ? 3 : 2,
-          ),
+          border: Border.all(color: border, width: selected ? 3 : 2),
         ),
         child: selected
             ? const Icon(Icons.check, color: Colors.black, size: 20)
