@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/constants.dart';
 import '../../widgets/neo_button.dart';
@@ -26,10 +27,12 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _signIn() {
-    if (_formKey.currentState?.validate() ?? false) {
-      context.go('/home/docs');
-    }
+  Future<void> _signIn() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppKeys.sessionActive, true);
+    if (!mounted) return;
+    context.go('/home/docs');
   }
 
   @override
@@ -85,7 +88,8 @@ class _LoginScreenState extends State<LoginScreen> {
                   textInputAction: TextInputAction.done,
                   suffixIcon: IconButton(
                     icon: Icon(
-                        _obscure ? Icons.visibility : Icons.visibility_off),
+                      _obscure ? Icons.visibility : Icons.visibility_off,
+                    ),
                     onPressed: () => setState(() => _obscure = !_obscure),
                   ),
                   validator: (v) {
@@ -183,8 +187,10 @@ class _GoogleG extends StatelessWidget {
       height: 22,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        border:
-            Border.all(color: Theme.of(context).colorScheme.onSurface, width: 2),
+        border: Border.all(
+          color: Theme.of(context).colorScheme.onSurface,
+          width: 2,
+        ),
       ),
       child: Text(
         'G',

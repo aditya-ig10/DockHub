@@ -37,4 +37,5 @@ class AppKeys {
   static const onboardingDone = 'onboarding_done';
   static const themeMode = 'theme_mode';
   static const accentColor = 'accent_color';
+  static const sessionActive = 'session_active';
 }

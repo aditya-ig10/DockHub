@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../config/constants.dart';
 import '../../widgets/neo_button.dart';
 import '../../widgets/neo_text_field.dart';
 
@@ -38,10 +40,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return s;
   }
 
-  void _submit() {
-    if (_formKey.currentState?.validate() ?? false) {
-      context.go('/home/docs');
-    }
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(AppKeys.sessionActive, true);
+    if (!mounted) return;
+    context.go('/home/docs');
   }
 
   @override

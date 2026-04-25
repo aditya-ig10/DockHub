@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/constants.dart';
 import '../../models/app_type.dart';
+import '../../providers/home_ui_provider.dart';
 import '../../widgets/neo_floating_nav.dart';
 
-class HomeShell extends StatelessWidget {
+class HomeShell extends ConsumerWidget {
   final Widget child;
   final String location;
 
@@ -29,6 +31,16 @@ class HomeShell extends StatelessWidget {
       case 2:
         context.go('/home/slides');
         break;
+    }
+  }
+
+  void _onHorizontalDragEnd(BuildContext context, DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final idx = _currentIndex;
+    if (velocity < -280 && idx < 2) {
+      _onTap(context, idx + 1);
+    } else if (velocity > 280 && idx > 0) {
+      _onTap(context, idx - 1);
     }
   }
 
@@ -81,14 +93,14 @@ class HomeShell extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final shadow = Theme.of(context).shadowColor;
     final accent = Theme.of(context).colorScheme.secondary;
     final fg = Theme.of(context).colorScheme.onSurface;
     final idx = _currentIndex;
-    final screenWidth = MediaQuery.of(context).size.width;
+    final hideFab = ref.watch(homeFabHiddenProvider);
 
     return Scaffold(
       body: Column(
@@ -101,8 +113,10 @@ class HomeShell extends StatelessWidget {
             child: SafeArea(
               bottom: false,
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 child: Row(
                   children: [
                     Text(
@@ -144,48 +158,52 @@ class HomeShell extends StatelessWidget {
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: NeoFloatingNav(
+              currentIndex: idx,
+              onTap: (i) => _onTap(context, i),
+            ),
+          ),
           Expanded(
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: Padding(
-                    padding: const EdgeInsets.only(bottom: 90),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onHorizontalDragEnd: (details) =>
+                        _onHorizontalDragEnd(context, details),
                     child: child,
                   ),
                 ),
-                Positioned(
-                  left: screenWidth * 0.10,
-                  right: screenWidth * 0.10,
-                  bottom: 16,
-                  child: NeoFloatingNav(
-                    currentIndex: idx,
-                    onTap: (i) => _onTap(context, i),
-                  ),
-                ),
-                Positioned(
-                  right: 16,
-                  bottom: 88,
-                  child: GestureDetector(
-                    onTap: () => _showCreateSheet(context),
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: accent,
-                        border: Border.all(color: border, width: 2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: shadow,
-                            offset: const Offset(4, 4),
-                            blurRadius: 0,
-                          ),
-                        ],
+                if (!hideFab)
+                  Positioned(
+                    right: 16,
+                    bottom: 18,
+                    child: GestureDetector(
+                      onTap: () => _showCreateSheet(context),
+                      child: Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          border: Border.all(color: border, width: 2),
+                          boxShadow: [
+                            BoxShadow(
+                              color: shadow,
+                              offset: const Offset(4, 4),
+                              blurRadius: 0,
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.add,
+                          size: 28,
+                          color: Colors.black,
+                        ),
                       ),
-                      child: const Icon(Icons.add,
-                          size: 28, color: Colors.black),
                     ),
                   ),
-                ),
               ],
             ),
           ),

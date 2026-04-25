@@ -8,8 +8,9 @@ import 'neo_card.dart';
 class FileGridCard extends StatelessWidget {
   final DriveFile file;
   final VoidCallback? onTap;
+  final VoidCallback? onMenu;
 
-  const FileGridCard({super.key, required this.file, this.onTap});
+  const FileGridCard({super.key, required this.file, this.onTap, this.onMenu});
 
   @override
   Widget build(BuildContext context) {
@@ -28,8 +29,7 @@ class FileGridCard extends StatelessWidget {
             child: Container(
               decoration: BoxDecoration(
                 color: Theme.of(context).scaffoldBackgroundColor,
-                border:
-                    Border(bottom: BorderSide(color: border, width: 2)),
+                border: Border(bottom: BorderSide(color: border, width: 2)),
               ),
               child: Stack(
                 children: [
@@ -48,18 +48,36 @@ class FileGridCard extends StatelessWidget {
                       height: 36,
                       color: file.type.accent,
                       alignment: Alignment.center,
-                      child: Icon(file.type.icon,
-                          color: Colors.white, size: 18),
+                      child: Icon(
+                        file.type.icon,
+                        color: Colors.white,
+                        size: 18,
+                      ),
                     ),
                   ),
-                  if (file.starred)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Icon(Icons.star,
-                          color: Theme.of(context).colorScheme.secondary,
-                          size: 20),
+                  Positioned(
+                    top: 4,
+                    right: 2,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (file.starred)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 2),
+                            child: Icon(
+                              Icons.star,
+                              color: Theme.of(context).colorScheme.secondary,
+                              size: 18,
+                            ),
+                          ),
+                        IconButton(
+                          icon: Icon(Icons.more_vert, size: 18, color: fg),
+                          onPressed: onMenu,
+                          splashRadius: 18,
+                        ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
@@ -118,7 +136,10 @@ class _DocLinesPainter extends CustomPainter {
     final start = size.height * 0.55;
     for (var y = start; y < size.height - 8; y += 10) {
       canvas.drawLine(
-          Offset(padding, y), Offset(size.width - padding, y), paint);
+        Offset(padding, y),
+        Offset(size.width - padding, y),
+        paint,
+      );
     }
   }
 

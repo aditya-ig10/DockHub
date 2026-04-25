@@ -49,11 +49,11 @@ extension _PagePresetMeta on _PagePreset {
   Size get size {
     switch (this) {
       case _PagePreset.a4:
-        return const Size(794, 1123);
+        return const Size(595.44, 841.68);
       case _PagePreset.letter:
-        return const Size(816, 1056);
+        return const Size(612, 792);
       case _PagePreset.legal:
-        return const Size(816, 1344);
+        return const Size(612, 1008);
     }
   }
 }
@@ -84,11 +84,11 @@ extension _PageMarginPresetMeta on _PageMarginPreset {
   double get horizontal {
     switch (this) {
       case _PageMarginPreset.narrow:
-        return 34;
+        return 36;
       case _PageMarginPreset.normal:
-        return 52;
-      case _PageMarginPreset.wide:
         return 72;
+      case _PageMarginPreset.wide:
+        return 108;
     }
   }
 }
@@ -145,7 +145,7 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   bool _isSaving = false;
   bool _isDirty = false;
   bool _focusMode = false;
-  bool _showInlinePageSettings = false;
+  bool _isPageSettingsSheetOpen = false;
   bool _showRuler = true;
   bool _showPageShadow = true;
   int _wordCount = 0;
@@ -186,6 +186,10 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
 
     _lastPlainText = _controller.document.toPlainText();
     _syncCounters(_lastPlainText);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_persistNewDocumentIfNeeded());
+    });
   }
 
   String _fallbackTitle(DocsTemplate template) {
@@ -231,8 +235,21 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     _saveDebounce = Timer(const Duration(seconds: 1), _saveNow);
   }
 
-  void _persistDraft() {
-    ref
+  Future<void> _persistNewDocumentIfNeeded() async {
+    final notifier = ref.read(docsDraftProvider.notifier);
+    final exists = await notifier.hasDocument(widget.fileId);
+    if (exists) return;
+    await notifier.save(
+      fileId: widget.fileId,
+      title: _titleController.text.trim().isEmpty
+          ? 'Untitled Document'
+          : _titleController.text.trim(),
+      deltaJson: _controller.document.toDelta().toJson(),
+    );
+  }
+
+  Future<void> _persistDraft() async {
+    await ref
         .read(docsDraftProvider.notifier)
         .save(
           fileId: widget.fileId,
@@ -244,7 +261,7 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   }
 
   void _saveNow() {
-    _persistDraft();
+    unawaited(_persistDraft());
     if (!mounted) return;
     setState(() {
       _isSaving = false;
@@ -255,7 +272,7 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   @override
   void dispose() {
     _saveDebounce?.cancel();
-    if (_isDirty) _persistDraft();
+    if (_isDirty) unawaited(_persistDraft());
     _controller.removeListener(_onDocChanged);
     _controller.dispose();
     _focusNode.dispose();
@@ -405,6 +422,77 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     ).showSnackBar(SnackBar(content: Text('$action (mock action in Phase 2)')));
   }
 
+  Future<void> _exportAsPdf() async {
+    final path = await ref
+        .read(docsDraftProvider.notifier)
+        .exportPdf(widget.fileId);
+    if (!mounted) return;
+    if (path == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to export this document.')),
+      );
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('PDF exported to: $path')));
+  }
+
+  Future<void> _openPageSettingsSheet() async {
+    if (_isPageSettingsSheetOpen) return;
+    setState(() => _isPageSettingsSheetOpen = true);
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final sheetHeight = (MediaQuery.sizeOf(context).height * 0.72).clamp(
+      260.0,
+      560.0,
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: Border(top: BorderSide(color: fg, width: 2)),
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: SizedBox(
+            height: sheetHeight,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
+              child: _PageSettingsControls(
+                compact: false,
+                pagePreset: _pagePreset,
+                pageOrientation: _pageOrientation,
+                marginPreset: _marginPreset,
+                zoom: _zoom,
+                showRuler: _showRuler,
+                showPageShadow: _showPageShadow,
+                focusMode: _focusMode,
+                wordCount: _wordCount,
+                pageCount: _estimatedPageCount,
+                onPagePresetChanged: (value) =>
+                    setState(() => _pagePreset = value),
+                onPageOrientationChanged: (value) =>
+                    setState(() => _pageOrientation = value),
+                onMarginPresetChanged: (value) =>
+                    setState(() => _marginPreset = value),
+                onZoomChanged: (value) =>
+                    setState(() => _zoom = value.clamp(0.75, 1.5)),
+                onShowRulerChanged: (value) =>
+                    setState(() => _showRuler = value),
+                onShowPageShadowChanged: (value) =>
+                    setState(() => _showPageShadow = value),
+                onFocusModeChanged: (value) =>
+                    setState(() => _focusMode = value),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted) return;
+    setState(() => _isPageSettingsSheetOpen = false);
+  }
+
   String _hex(Color color) {
     final r = color.r.toInt().toRadixString(16).padLeft(2, '0');
     final g = color.g.toInt().toRadixString(16).padLeft(2, '0');
@@ -431,7 +519,8 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
 
   double _horizontalPagePadding(double pageWidth) {
     final scaled = _marginPreset.horizontal * _zoom;
-    return math.min(pageWidth * 0.22, math.max(26, scaled));
+    final maxAllowed = math.max(24.0, (pageWidth / 2) - 36);
+    return math.max(24.0, math.min(maxAllowed, scaled));
   }
 
   double _verticalPagePadding(double horizontalPadding) =>
@@ -533,28 +622,22 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
               ],
             ),
           ),
-          if (wideLayout) _MetricChip(label: '$_wordCount words'),
-          if (wideLayout) const SizedBox(width: 6),
-          if (wideLayout) _MetricChip(label: '$_estimatedPageCount pages'),
-          if (!wideLayout) _MetricChip(label: '$_wordCount'),
-          const SizedBox(width: 6),
           if (!_focusMode && !wideLayout)
             _HeaderIconButton(
-              icon: _showInlinePageSettings ? Icons.tune : Icons.tune_outlined,
+              icon: _isPageSettingsSheetOpen ? Icons.tune : Icons.tune_outlined,
               tooltip: 'Page settings',
-              onTap: () => setState(
-                () => _showInlinePageSettings = !_showInlinePageSettings,
-              ),
+              active: _isPageSettingsSheetOpen,
+              onTap: _openPageSettingsSheet,
             ),
           _HeaderIconButton(
             icon: _focusMode
                 ? Icons.center_focus_strong
                 : Icons.center_focus_weak,
             tooltip: _focusMode ? 'Exit focus mode' : 'Focus mode',
+            active: _focusMode,
             onTap: () {
               setState(() {
                 _focusMode = !_focusMode;
-                if (_focusMode) _showInlinePageSettings = false;
               });
             },
           ),
@@ -568,7 +651,7 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
             onSelected: (value) {
               switch (value) {
                 case 'pdf':
-                  _showActionSnack('Export as PDF');
+                  unawaited(_exportAsPdf());
                   break;
                 case 'docx':
                   _showActionSnack('Export as DOCX');
@@ -907,128 +990,99 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     );
   }
 
-  Widget _buildInlinePageSettings(BuildContext context) {
-    final fg = Theme.of(context).colorScheme.onSurface;
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          border: Border(bottom: BorderSide(color: fg, width: 2)),
-        ),
-        child: _PageSettingsControls(
-          compact: true,
-          pagePreset: _pagePreset,
-          pageOrientation: _pageOrientation,
-          marginPreset: _marginPreset,
-          zoom: _zoom,
-          showRuler: _showRuler,
-          showPageShadow: _showPageShadow,
-          focusMode: _focusMode,
-          wordCount: _wordCount,
-          pageCount: _estimatedPageCount,
-          onPagePresetChanged: (value) => setState(() => _pagePreset = value),
-          onPageOrientationChanged: (value) =>
-              setState(() => _pageOrientation = value),
-          onMarginPresetChanged: (value) =>
-              setState(() => _marginPreset = value),
-          onZoomChanged: (value) =>
-              setState(() => _zoom = value.clamp(0.75, 1.5)),
-          onShowRulerChanged: (value) => setState(() => _showRuler = value),
-          onShowPageShadowChanged: (value) =>
-              setState(() => _showPageShadow = value),
-          onFocusModeChanged: (value) => setState(() => _focusMode = value),
-        ),
-      ),
-    );
-  }
-
   Widget _buildEditorWorkspace(BuildContext context) {
     final accent = Theme.of(context).colorScheme.secondary;
     final workspaceBg = Theme.of(context).scaffoldBackgroundColor;
+    final shellPadding = _focusMode ? 14.0 : 24.0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pageBackground = isDark ? const Color(0xFF0A0A0A) : Colors.white;
+    final pageBorder = isDark
+        ? const Color(0xFF2F2F2F)
+        : const Color(0xFFE0E0E0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final pageSize = _scaledPageSize();
-        final availableWidth = math.max(320.0, constraints.maxWidth - 48);
-        final pageWidth = math.min(availableWidth, pageSize.width);
-        final pageHeight = math.max(
-          pageSize.height,
-          constraints.maxHeight - 48,
-        );
+        final pageWidth = pageSize.width;
+        final pageHeight = pageSize.height;
         final horizontalPadding = _horizontalPagePadding(pageWidth);
         final verticalPadding = _verticalPagePadding(horizontalPadding);
+        final viewportWidth = math.max(
+          320.0,
+          constraints.maxWidth - (shellPadding * 2),
+        );
 
         return Container(
           width: double.infinity,
           color: workspaceBg,
           child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
-              _focusMode ? 14 : 24,
-              _focusMode ? 14 : 24,
-              _focusMode ? 14 : 24,
-              40,
-            ),
-            child: Center(
-              child: Column(
-                children: [
-                  if (_showRuler && !_focusMode)
-                    _PageRuler(
-                      width: pageWidth,
-                      margin: horizontalPadding,
-                      color: Theme.of(context).colorScheme.onSurface,
-                    ),
-                  if (_showRuler && !_focusMode) const SizedBox(height: 10),
-                  Container(
-                    width: pageWidth,
-                    constraints: BoxConstraints(minHeight: pageHeight),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(
-                        color: const Color(0xFFE0E0E0),
-                        width: 1,
-                      ),
-                      boxShadow: _showPageShadow
-                          ? const [
-                              BoxShadow(
-                                color: Color(0x26000000),
-                                offset: Offset(4, 4),
-                                blurRadius: 0,
-                              ),
-                            ]
-                          : null,
-                    ),
-                    child: Theme(
-                      data: Theme.of(context).copyWith(
-                        textSelectionTheme: TextSelectionThemeData(
-                          cursorColor: accent,
-                          selectionColor: accent.withValues(alpha: 0.35),
-                          selectionHandleColor: accent,
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.symmetric(horizontal: shellPadding),
+            child: SizedBox(
+              width: math.max(viewportWidth, pageWidth),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(top: shellPadding, bottom: 40),
+                child: Center(
+                  child: Column(
+                    children: [
+                      if (_showRuler && !_focusMode)
+                        _PageRuler(
+                          width: pageWidth,
+                          margin: horizontalPadding,
+                          color: Theme.of(context).colorScheme.onSurface,
                         ),
-                      ),
-                      child: QuillEditor(
-                        controller: _controller,
-                        focusNode: _focusNode,
-                        scrollController: _scrollController,
-                        config: QuillEditorConfig(
-                          placeholder: 'Start typing...',
-                          scrollable: true,
-                          padding: EdgeInsets.fromLTRB(
-                            horizontalPadding,
-                            verticalPadding,
-                            horizontalPadding,
-                            verticalPadding,
+                      if (_showRuler && !_focusMode) const SizedBox(height: 10),
+                      Container(
+                        width: pageWidth,
+                        constraints: BoxConstraints(minHeight: pageHeight),
+                        decoration: BoxDecoration(
+                          color: pageBackground,
+                          border: Border.all(color: pageBorder, width: 1),
+                          boxShadow: _showPageShadow
+                              ? const [
+                                  BoxShadow(
+                                    color: Color(0x26000000),
+                                    offset: Offset(4, 4),
+                                    blurRadius: 0,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Theme(
+                          data: Theme.of(context).copyWith(
+                            textSelectionTheme: TextSelectionThemeData(
+                              cursorColor: accent,
+                              selectionColor: accent.withValues(alpha: 0.35),
+                              selectionHandleColor: accent,
+                            ),
                           ),
-                          autoFocus: false,
-                          expands: false,
+                          child: DefaultTextStyle.merge(
+                            style: TextStyle(
+                              color: isDark ? Colors.white : Colors.black,
+                            ),
+                            child: QuillEditor(
+                              controller: _controller,
+                              focusNode: _focusNode,
+                              scrollController: _scrollController,
+                              config: QuillEditorConfig(
+                                placeholder: 'Start typing...',
+                                scrollable: true,
+                                padding: EdgeInsets.fromLTRB(
+                                  horizontalPadding,
+                                  verticalPadding,
+                                  horizontalPadding,
+                                  verticalPadding,
+                                ),
+                                autoFocus: false,
+                                expands: false,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -1122,15 +1176,6 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
             _buildTopBar(context, wideLayout),
             if (!_focusMode) _buildRibbonTabs(context),
             if (!_focusMode) _buildRibbonPanel(context),
-            if (!_focusMode && !wideLayout)
-              AnimatedCrossFade(
-                duration: const Duration(milliseconds: 220),
-                firstChild: const SizedBox.shrink(),
-                secondChild: _buildInlinePageSettings(context),
-                crossFadeState: _showInlinePageSettings
-                    ? CrossFadeState.showSecond
-                    : CrossFadeState.showFirst,
-              ),
             Expanded(
               child: Row(
                 children: [
@@ -1151,16 +1196,19 @@ class _HeaderIconButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
+  final bool active;
 
   const _HeaderIconButton({
     required this.icon,
     required this.tooltip,
     this.onTap,
+    this.active = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final fg = Theme.of(context).colorScheme.onSurface;
+    final accent = Theme.of(context).colorScheme.secondary;
     return Tooltip(
       message: tooltip,
       textStyle: GoogleFonts.spaceMono(fontSize: 10, color: Colors.white),
@@ -1170,31 +1218,23 @@ class _HeaderIconButton extends StatelessWidget {
           width: 36,
           height: 36,
           margin: const EdgeInsets.only(right: 4),
-          decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
-          child: Icon(icon, size: 18, color: fg),
-        ),
-      ),
-    );
-  }
-}
-
-class _MetricChip extends StatelessWidget {
-  final String label;
-
-  const _MetricChip({required this.label});
-
-  @override
-  Widget build(BuildContext context) {
-    final fg = Theme.of(context).colorScheme.onSurface;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
-      child: Text(
-        label,
-        style: GoogleFonts.spaceMono(
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
-          color: fg,
+          decoration: BoxDecoration(
+            color: active ? accent : Colors.transparent,
+            border: Border.all(
+              color: active ? accent : fg,
+              width: active ? 2 : 1,
+            ),
+            boxShadow: active
+                ? [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.5),
+                      blurRadius: 10,
+                      spreadRadius: 1,
+                    ),
+                  ]
+                : null,
+          ),
+          child: Icon(icon, size: 18, color: active ? Colors.black : fg),
         ),
       ),
     );
@@ -1906,12 +1946,16 @@ class _PageRuler extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
       width: width,
       height: 28,
       decoration: BoxDecoration(
-        color: const Color(0xFFFCFCFC),
-        border: Border.all(color: const Color(0xFFE5E5E5), width: 1),
+        color: isDark ? const Color(0xFF161616) : const Color(0xFFFCFCFC),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2F2F2F) : const Color(0xFFE5E5E5),
+          width: 1,
+        ),
       ),
       child: CustomPaint(
         painter: _RulerPainter(
