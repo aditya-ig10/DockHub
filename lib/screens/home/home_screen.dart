@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/constants.dart';
 import '../../models/app_type.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/home_ui_provider.dart';
 import '../../widgets/neo_floating_nav.dart';
 
@@ -15,20 +16,24 @@ class HomeShell extends ConsumerWidget {
   const HomeShell({super.key, required this.child, required this.location});
 
   int get _currentIndex {
-    if (location.startsWith('/home/sheets')) return 1;
-    if (location.startsWith('/home/slides')) return 2;
+    if (location.startsWith('/home/docs')) return 1;
+    if (location.startsWith('/home/sheets')) return 2;
+    if (location.startsWith('/home/slides')) return 3;
     return 0;
   }
 
   void _onTap(BuildContext context, int idx) {
     switch (idx) {
       case 0:
-        context.go('/home/docs');
+        context.go('/home/recent');
         break;
       case 1:
-        context.go('/home/sheets');
+        context.go('/home/docs');
         break;
       case 2:
+        context.go('/home/sheets');
+        break;
+      case 3:
         context.go('/home/slides');
         break;
     }
@@ -37,7 +42,7 @@ class HomeShell extends ConsumerWidget {
   void _onHorizontalDragEnd(BuildContext context, DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0;
     final idx = _currentIndex;
-    if (velocity < -280 && idx < 2) {
+    if (velocity < -280 && idx < 3) {
       _onTap(context, idx + 1);
     } else if (velocity > 280 && idx > 0) {
       _onTap(context, idx - 1);
@@ -78,11 +83,17 @@ class HomeShell extends ConsumerWidget {
                 type: t,
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  if (t == AppType.docs) {
-                    context.push('/templates/${t.name}');
-                  } else {
-                    context.push('/coming-soon/${t.name}');
-                  }
+                  final id =
+                      '${t.name}_${DateTime.now().millisecondsSinceEpoch}';
+                  final encodedName = Uri.encodeQueryComponent(
+                    'Untitled ${t.singular}',
+                  );
+                  final templateQuery = t == AppType.docs
+                      ? '&template=BLANK'
+                      : '';
+                  context.push(
+                    '/editor/${t.name}/$id?mode=edit&name=$encodedName$templateQuery',
+                  );
                 },
               ),
             const SizedBox(height: 12),
@@ -101,6 +112,10 @@ class HomeShell extends ConsumerWidget {
     final fg = Theme.of(context).colorScheme.onSurface;
     final idx = _currentIndex;
     final hideFab = ref.watch(homeFabHiddenProvider);
+    final user = ref.watch(currentUserProvider);
+    final initial = (user?.name.trim().isNotEmpty ?? false)
+        ? user!.name.trim()[0].toUpperCase()
+        : '?';
 
     return Scaffold(
       body: Column(
@@ -144,7 +159,7 @@ class HomeShell extends ConsumerWidget {
                         ),
                         alignment: Alignment.center,
                         child: Text(
-                          'A',
+                          initial,
                           style: GoogleFonts.bebasNeue(
                             fontSize: 22,
                             color: Colors.black,
@@ -159,10 +174,13 @@ class HomeShell extends ConsumerWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: NeoFloatingNav(
-              currentIndex: idx,
-              onTap: (i) => _onTap(context, i),
+            padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
+            child: FractionallySizedBox(
+              widthFactor: 0.85,
+              child: NeoFloatingNav(
+                currentIndex: idx,
+                onTap: (i) => _onTap(context, i),
+              ),
             ),
           ),
           Expanded(

@@ -1,26 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../config/constants.dart';
+import '../../providers/auth_provider.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/neo_button.dart';
 import '../../widgets/neo_text_field.dart';
 
-class RegisterScreen extends StatefulWidget {
+class RegisterScreen extends ConsumerStatefulWidget {
   const RegisterScreen({super.key});
 
   @override
-  State<RegisterScreen> createState() => _RegisterScreenState();
+  ConsumerState<RegisterScreen> createState() => _RegisterScreenState();
 }
 
-class _RegisterScreenState extends State<RegisterScreen> {
+class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
   final _confirm = TextEditingController();
   int _strength = 0;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -42,10 +44,57 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(AppKeys.sessionActive, true);
-    if (!mounted) return;
-    context.go('/home/docs');
+    setState(() => _busy = true);
+    try {
+      await ref
+          .read(authServiceProvider)
+          .registerWithEmail(
+            _email.text.trim(),
+            _password.text,
+            _name.text.trim(),
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Verification email sent. Confirm your email before signing in.',
+          ),
+        ),
+      );
+      context.go('/verify-email');
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Sign up failed. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _googleSignUp() async {
+    setState(() => _busy = true);
+    try {
+      final cred = await ref.read(googleAuthServiceProvider).signInWithGoogle();
+      if (cred == null) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+      if (!mounted) return;
+      context.go('/home/recent');
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Google sign-in failed. $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -127,9 +176,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 ),
                 const SizedBox(height: 24),
                 NeoButton(
-                  label: 'CREATE ACCOUNT',
+                  label: _busy ? 'CREATING…' : 'CREATE ACCOUNT',
                   fullWidth: true,
-                  onPressed: _submit,
+                  onPressed: _busy ? null : _submit,
                 ),
                 const SizedBox(height: 20),
                 _OrDivider(),
@@ -138,12 +187,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   label: 'SIGN UP WITH GOOGLE',
                   variant: NeoButtonVariant.secondary,
                   fullWidth: true,
-                  onPressed: _submit,
+                  onPressed: _busy ? null : _googleSignUp,
                 ),
                 const SizedBox(height: 24),
                 Center(
                   child: TextButton(
-                    onPressed: () => context.pop(),
+                    onPressed: _busy ? null : () => context.pop(),
                     child: Text(
                       'ALREADY HAVE AN ACCOUNT? SIGN IN',
                       style: GoogleFonts.spaceMono(

@@ -5,6 +5,7 @@ import '../config/constants.dart';
 class NeoCard extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final EdgeInsetsGeometry padding;
   final Color? background;
   final double borderWidth;
@@ -16,6 +17,7 @@ class NeoCard extends StatefulWidget {
     super.key,
     required this.child,
     this.onTap,
+    this.onLongPress,
     this.padding = const EdgeInsets.all(16),
     this.background,
     this.borderWidth = 2,
@@ -34,7 +36,8 @@ class _NeoCardState extends State<NeoCard> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final border = widget.borderColor ??
+    final border =
+        widget.borderColor ??
         (isDark ? AppColors.darkBorder : AppColors.lightBorder);
     final shadow = widget.shadowColor ?? Theme.of(context).shadowColor;
     final bg = widget.background ?? Theme.of(context).colorScheme.surface;
@@ -64,13 +67,14 @@ class _NeoCardState extends State<NeoCard> {
       child: widget.child,
     );
 
-    if (widget.onTap == null) return content;
+    if (widget.onTap == null && widget.onLongPress == null) return content;
 
     return GestureDetector(
       onTapDown: (_) => setState(() => _pressed = true),
       onTapUp: (_) => setState(() => _pressed = false),
       onTapCancel: () => setState(() => _pressed = false),
       onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
       child: content,
     );
   }

@@ -8,8 +8,9 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../data/templates/docs_templates.dart';
+import '../../models/editor_mode.dart';
 import '../../providers/docs_draft_provider.dart';
-import '../../providers/mock_data_provider.dart';
+import '../../widgets/neo_button.dart';
 
 enum _RibbonTab { text, styles, paragraph, insert }
 
@@ -96,8 +97,16 @@ extension _PageMarginPresetMeta on _PageMarginPreset {
 class DocsEditorScreen extends ConsumerStatefulWidget {
   final String fileId;
   final String? templateKey;
+  final String? initialName;
+  final EditorMode mode;
 
-  const DocsEditorScreen({super.key, required this.fileId, this.templateKey});
+  const DocsEditorScreen({
+    super.key,
+    required this.fileId,
+    this.templateKey,
+    this.initialName,
+    this.mode = EditorMode.view,
+  });
 
   @override
   ConsumerState<DocsEditorScreen> createState() => _DocsEditorScreenState();
@@ -139,6 +148,7 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   late final FocusNode _focusNode;
   late final ScrollController _scrollController;
   late final TextEditingController _titleController;
+  late EditorMode _mode;
 
   Timer? _saveDebounce;
   bool _titleEditing = false;
@@ -160,6 +170,7 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _mode = widget.mode;
     _focusNode = FocusNode();
     _scrollController = ScrollController();
 
@@ -193,9 +204,8 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   }
 
   String _fallbackTitle(DocsTemplate template) {
-    final files = ref.read(allMockFilesProvider);
-    final existing = files.where((f) => f.id == widget.fileId);
-    if (existing.isNotEmpty) return existing.first.name;
+    final passed = widget.initialName?.trim();
+    if (passed != null && passed.isNotEmpty) return passed;
     return template.title;
   }
 
@@ -612,7 +622,9 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
                 _buildTitleWidget(fg),
                 const SizedBox(height: 2),
                 Text(
-                  _isSaving ? 'Saving...' : 'Saved locally',
+                  _mode.isView
+                      ? 'Read-only · $_wordCount words · ~${(_wordCount / 200).ceil()} min read'
+                      : (_isSaving ? 'Saving...' : 'Saved ✓'),
                   style: GoogleFonts.spaceMono(
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
@@ -622,12 +634,37 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
               ],
             ),
           ),
-          if (!_focusMode && !wideLayout)
+          if (!_focusMode && !wideLayout && _mode.isEdit)
             _HeaderIconButton(
               icon: _isPageSettingsSheetOpen ? Icons.tune : Icons.tune_outlined,
               tooltip: 'Page settings',
               active: _isPageSettingsSheetOpen,
               onTap: _openPageSettingsSheet,
+            ),
+          if (_mode.isView)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: NeoButton(
+                label: 'EDIT',
+                variant: NeoButtonVariant.accent,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                onPressed: () => setState(() => _mode = EditorMode.edit),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: NeoButton(
+                label: 'DONE',
+                variant: NeoButtonVariant.primary,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                onPressed: () {
+                  _saveNow();
+                  setState(() => _mode = EditorMode.view);
+                },
+              ),
             ),
           _HeaderIconButton(
             icon: _focusMode
@@ -1060,21 +1097,24 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
                             style: TextStyle(
                               color: isDark ? Colors.white : Colors.black,
                             ),
-                            child: QuillEditor(
-                              controller: _controller,
-                              focusNode: _focusNode,
-                              scrollController: _scrollController,
-                              config: QuillEditorConfig(
-                                placeholder: 'Start typing...',
-                                scrollable: true,
-                                padding: EdgeInsets.fromLTRB(
-                                  horizontalPadding,
-                                  verticalPadding,
-                                  horizontalPadding,
-                                  verticalPadding,
+                            child: AbsorbPointer(
+                              absorbing: _mode.isView,
+                              child: QuillEditor(
+                                controller: _controller,
+                                focusNode: _focusNode,
+                                scrollController: _scrollController,
+                                config: QuillEditorConfig(
+                                  placeholder: 'Start typing...',
+                                  scrollable: true,
+                                  padding: EdgeInsets.fromLTRB(
+                                    horizontalPadding,
+                                    verticalPadding,
+                                    horizontalPadding,
+                                    verticalPadding,
+                                  ),
+                                  autoFocus: false,
+                                  expands: false,
                                 ),
-                                autoFocus: false,
-                                expands: false,
                               ),
                             ),
                           ),
@@ -1174,13 +1214,14 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
         child: Column(
           children: [
             _buildTopBar(context, wideLayout),
-            if (!_focusMode) _buildRibbonTabs(context),
-            if (!_focusMode) _buildRibbonPanel(context),
+            if (!_focusMode && _mode.isEdit) _buildRibbonTabs(context),
+            if (!_focusMode && _mode.isEdit) _buildRibbonPanel(context),
             Expanded(
               child: Row(
                 children: [
                   Expanded(child: _buildEditorWorkspace(context)),
-                  if (wideLayout && !_focusMode) _buildSidePanel(context),
+                  if (wideLayout && !_focusMode && _mode.isEdit)
+                    _buildSidePanel(context),
                 ],
               ),
             ),

@@ -2,17 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../config/constants.dart';
+import '../models/app_type.dart';
 import '../models/drive_file.dart';
+import 'neo_tag.dart';
 
 class FileListTile extends StatelessWidget {
   final DriveFile file;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onMenu;
 
   const FileListTile({
     super.key,
     required this.file,
     this.onTap,
+    this.onLongPress,
     this.onMenu,
   });
 
@@ -24,6 +28,7 @@ class FileListTile extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
         decoration: BoxDecoration(
@@ -63,19 +68,34 @@ class FileListTile extends StatelessWidget {
                       ),
                       if (file.starred) ...[
                         const SizedBox(width: 6),
-                        Icon(Icons.star,
-                            size: 16,
-                            color: Theme.of(context).colorScheme.secondary),
+                        Icon(
+                          Icons.star,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.secondary,
+                        ),
                       ],
                     ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _formatDate(file.modifiedAt),
-                    style: GoogleFonts.spaceMono(
-                      fontSize: 11,
-                      color: fg.withValues(alpha: 0.6),
-                    ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      NeoTag(
+                        label: _typeBadge(file.type),
+                        color: file.type.accent,
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          _formatDate(file.modifiedAt),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.spaceMono(
+                            fontSize: 11,
+                            color: fg.withValues(alpha: 0.6),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -90,8 +110,19 @@ class FileListTile extends StatelessWidget {
     );
   }
 
+  String _typeBadge(AppType t) {
+    switch (t) {
+      case AppType.docs:
+        return 'DOC';
+      case AppType.sheets:
+        return 'SHEET';
+      case AppType.slides:
+        return 'SLIDE';
+    }
+  }
+
   String _formatDate(DateTime dt) {
-    final now = DateTime(2026, 4, 24);
+    final now = DateTime.now();
     final diff = now.difference(dt);
     if (diff.inHours < 24) return 'TODAY';
     if (diff.inDays == 1) return 'YESTERDAY';

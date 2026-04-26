@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:go_router/go_router.dart';
@@ -25,13 +26,13 @@ class _SplashScreenState extends State<SplashScreen> {
     if (!mounted) return;
     final prefs = await SharedPreferences.getInstance();
     final done = prefs.getBool(AppKeys.onboardingDone) ?? false;
-    final activeSession = prefs.getBool(AppKeys.sessionActive) ?? false;
     if (!mounted) return;
     if (!done) {
       context.go('/onboarding');
       return;
     }
-    context.go(activeSession ? '/home/docs' : '/login');
+    final isLoggedIn = FirebaseAuth.instance.currentUser != null;
+    context.go(isLoggedIn ? '/home/recent' : '/login');
   }
 
   @override

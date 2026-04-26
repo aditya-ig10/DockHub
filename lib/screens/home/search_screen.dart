@@ -4,8 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../models/app_type.dart';
-import '../../providers/mock_data_provider.dart';
+import '../../models/drive_file.dart';
+import '../../providers/files_provider.dart';
 import '../../widgets/file_list_tile.dart';
+import '../../widgets/loading_brute.dart';
 import '../../widgets/neo_text_field.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
@@ -18,7 +20,6 @@ class SearchScreen extends ConsumerStatefulWidget {
 class _SearchScreenState extends ConsumerState<SearchScreen> {
   final _ctrl = TextEditingController();
   AppType? _filter;
-  String _query = '';
 
   static const _recentSearches = [
     'BUDGET',
@@ -33,15 +34,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     super.dispose();
   }
 
+  void _open(DriveFile file) {
+    final encodedName = Uri.encodeQueryComponent(file.name);
+    context.push(
+      '/editor/${file.type.name}/${file.id}?name=$encodedName&mode=view',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final fg = Theme.of(context).colorScheme.onSurface;
-    final all = ref.watch(allMockFilesProvider);
-    final results = all.where((f) {
-      if (_filter != null && f.type != _filter) return false;
-      if (_query.isEmpty) return true;
-      return f.name.toLowerCase().contains(_query.toLowerCase());
-    }).toList();
+    final query = ref.watch(searchQueryProvider);
+    final resultsAsync = ref.watch(searchResultsProvider);
 
     return Scaffold(
       body: SafeArea(
@@ -56,7 +60,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       controller: _ctrl,
                       autofocus: true,
                       hint: 'SEARCH FILES…',
-                      onChanged: (v) => setState(() => _query = v),
+                      onChanged: (v) =>
+                          ref.read(searchQueryProvider.notifier).state = v,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -78,7 +83,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
-                  _chip('ALL', _filter == null, () => setState(() => _filter = null)),
+                  _chip(
+                    'ALL',
+                    _filter == null,
+                    () => setState(() => _filter = null),
+                  ),
                   const SizedBox(width: 6),
                   for (final t in AppType.values) ...[
                     _chip(
@@ -92,7 +101,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
             const SizedBox(height: 10),
-            if (_query.isEmpty) ...[
+            if (query.isEmpty) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
                 child: Align(
@@ -122,13 +131,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                   onTap: () {
                     _ctrl.text = r;
-                    setState(() => _query = r);
+                    ref.read(searchQueryProvider.notifier).state = r;
                   },
                 ),
             ] else
               Expanded(
-                child: results.isEmpty
-                    ? Center(
+                child: resultsAsync.when(
+                  loading: () => const LoadingBrute(label: 'SEARCHING…'),
+                  error: (e, _) => Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        e.toString(),
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.spaceMono(
+                          fontSize: 12,
+                          color: fg.withValues(alpha: 0.7),
+                        ),
+                      ),
+                    ),
+                  ),
+                  data: (all) {
+                    final filtered = _filter == null
+                        ? all
+                        : all.where((f) => f.type == _filter).toList();
+                    if (filtered.isEmpty) {
+                      return Center(
                         child: Text(
                           'NO RESULTS.',
                           style: GoogleFonts.bebasNeue(
@@ -137,15 +165,17 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                             color: fg,
                           ),
                         ),
-                      )
-                    : ListView.builder(
-                        itemCount: results.length,
-                        itemBuilder: (_, i) => FileListTile(
-                          file: results[i],
-                          onTap: () => context
-                              .push('/editor/${results[i].type.name}/${results[i].id}'),
-                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (_, i) => FileListTile(
+                        file: filtered[i],
+                        onTap: () => _open(filtered[i]),
                       ),
+                    );
+                  },
+                ),
               ),
           ],
         ),
@@ -160,7 +190,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? Theme.of(context).colorScheme.secondary : Colors.transparent,
+          color: active
+              ? Theme.of(context).colorScheme.secondary
+              : Colors.transparent,
           border: Border.all(color: fg, width: 2),
         ),
         child: Text(

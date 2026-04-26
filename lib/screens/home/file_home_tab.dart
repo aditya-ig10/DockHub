@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -7,15 +6,32 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../config/constants.dart';
 import '../../models/app_type.dart';
 import '../../models/drive_file.dart';
-import '../../providers/docs_draft_provider.dart';
+import '../../providers/files_provider.dart';
 import '../../providers/home_ui_provider.dart';
-import '../../providers/mock_data_provider.dart';
 import '../../widgets/file_grid_card.dart';
 import '../../widgets/file_list_tile.dart';
+import '../../widgets/loading_brute.dart';
+import '../../widgets/neo_context_menu.dart';
 
 enum _ViewMode { list, grid }
 
-enum _FileAction { open, share, exportPdf, delete }
+enum _FileAction { open, edit, rename, toggleStar, delete }
+
+class _FilePatch {
+  final String? name;
+  final bool? starred;
+  final bool deleted;
+
+  const _FilePatch({this.name, this.starred, this.deleted = false});
+
+  _FilePatch copyWith({String? name, bool? starred, bool? deleted}) {
+    return _FilePatch(
+      name: name ?? this.name,
+      starred: starred ?? this.starred,
+      deleted: deleted ?? this.deleted,
+    );
+  }
+}
 
 class FileHomeTab extends ConsumerStatefulWidget {
   final AppType type;
@@ -28,110 +44,67 @@ class FileHomeTab extends ConsumerStatefulWidget {
 
 class _FileHomeTabState extends ConsumerState<FileHomeTab> {
   _ViewMode _mode = _ViewMode.grid;
+  final Map<String, _FilePatch> _patches = {};
 
   Future<void> _refresh() async {
-    await Future.delayed(const Duration(milliseconds: 600));
+    ref.invalidate(filesProvider(widget.type));
+    await ref.read(filesProvider(widget.type).future);
   }
 
-  void _open(DriveFile file) {
-    if (widget.type == AppType.docs) {
-      context.push('/editor/${widget.type.name}/${file.id}');
-    } else {
-      context.push('/coming-soon/${widget.type.name}');
-    }
+  void _open(DriveFile file, {bool edit = false}) {
+    final encodedName = Uri.encodeQueryComponent(file.name);
+    final mode = edit ? 'edit' : 'view';
+    context.push(
+      '/editor/${file.type.name}/${file.id}?name=$encodedName&mode=$mode',
+    );
+  }
+
+  DriveFile? _applyPatch(DriveFile file) {
+    final patch = _patches[file.id];
+    if (patch == null) return file;
+    if (patch.deleted) return null;
+    return file.copyWith(
+      name: patch.name ?? file.name,
+      starred: patch.starred ?? file.starred,
+    );
   }
 
   Future<void> _showFileMenu(DriveFile file) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final accent = Theme.of(context).colorScheme.secondary;
-    final fg = Theme.of(context).colorScheme.onSurface;
     final fabHidden = ref.read(homeFabHiddenProvider.notifier);
     fabHidden.state = true;
     _FileAction? action;
     try {
-      action = await showModalBottomSheet<_FileAction>(
-        context: context,
-        backgroundColor: Colors.transparent,
-        isScrollControlled: true,
-        builder: (sheetContext) {
-          final canDelete = file.type == AppType.docs;
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Theme.of(sheetContext).colorScheme.surface,
-                  border: Border.all(color: border, width: 2),
-                  boxShadow: [
-                    BoxShadow(
-                      color: accent,
-                      offset: const Offset(6, 6),
-                      blurRadius: 0,
-                    ),
-                  ],
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 420),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
-                          decoration: BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(color: border, width: 2),
-                            ),
-                          ),
-                          child: Text(
-                            file.name,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.bebasNeue(
-                              fontSize: 28,
-                              letterSpacing: 2,
-                              color: fg,
-                            ),
-                          ),
-                        ),
-                        _ActionTile(
-                          icon: Icons.open_in_new,
-                          label: 'OPEN',
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop(_FileAction.open),
-                        ),
-                        _ActionTile(
-                          icon: Icons.share,
-                          label: 'SHARE',
-                          onTap: () =>
-                              Navigator.of(sheetContext).pop(_FileAction.share),
-                        ),
-                        _ActionTile(
-                          icon: Icons.picture_as_pdf_outlined,
-                          label: 'EXPORT PDF',
-                          onTap: () => Navigator.of(
-                            sheetContext,
-                          ).pop(_FileAction.exportPdf),
-                        ),
-                        _ActionTile(
-                          icon: Icons.delete_outline,
-                          label: canDelete ? 'DELETE' : 'DELETE (DOCS ONLY)',
-                          danger: true,
-                          disabled: !canDelete,
-                          onTap: () => Navigator.of(
-                            sheetContext,
-                          ).pop(_FileAction.delete),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
+      action = await showNeoContextMenu<_FileAction>(
+        context,
+        title: file.name,
+        items: [
+          const NeoMenuItem(
+            value: _FileAction.open,
+            icon: Icons.visibility_outlined,
+            label: 'OPEN',
+          ),
+          const NeoMenuItem(
+            value: _FileAction.edit,
+            icon: Icons.edit_outlined,
+            label: 'EDIT',
+          ),
+          const NeoMenuItem(
+            value: _FileAction.rename,
+            icon: Icons.drive_file_rename_outline,
+            label: 'RENAME',
+          ),
+          NeoMenuItem(
+            value: _FileAction.toggleStar,
+            icon: file.starred ? Icons.star : Icons.star_border,
+            label: file.starred ? 'UNSTAR' : 'STAR',
+          ),
+          const NeoMenuItem(
+            value: _FileAction.delete,
+            icon: Icons.delete_outline,
+            label: 'DELETE',
+            destructive: true,
+          ),
+        ],
       );
     } finally {
       fabHidden.state = false;
@@ -142,54 +115,107 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
       case _FileAction.open:
         _open(file);
         break;
-      case _FileAction.share:
-        await _shareFile(file);
+      case _FileAction.edit:
+        _open(file, edit: true);
         break;
-      case _FileAction.exportPdf:
-        await _exportPdf(file);
+      case _FileAction.rename:
+        await _renameFile(file);
+        break;
+      case _FileAction.toggleStar:
+        _toggleStar(file);
         break;
       case _FileAction.delete:
-        await _deleteFile(file);
+        await _deleteMock(file);
         break;
     }
   }
 
-  Future<void> _shareFile(DriveFile file) async {
-    if (file.type != AppType.docs) {
-      _showSnack('Share currently supports Docs only.');
-      return;
-    }
-    final notifier = ref.read(docsDraftProvider.notifier);
-    final path = await notifier.documentPath(file.id);
-    if (path == null) {
-      _showSnack('Document file not found on device.');
-      return;
-    }
-    await Clipboard.setData(ClipboardData(text: path));
-    _showSnack('Document path copied to clipboard.');
+  void _toggleStar(DriveFile file) {
+    final current = _patches[file.id];
+    final nextStar = !(current?.starred ?? file.starred);
+    setState(() {
+      _patches[file.id] = (current ?? const _FilePatch()).copyWith(
+        starred: nextStar,
+      );
+    });
+    _showSnack(
+      nextStar
+          ? 'Starred "${file.name}" (mock).'
+          : 'Unstarred "${file.name}" (mock).',
+    );
   }
 
-  Future<void> _deleteFile(DriveFile file) async {
-    if (file.type != AppType.docs) {
-      _showSnack('Only docs can be deleted right now.');
-      return;
-    }
-    await ref.read(docsDraftProvider.notifier).delete(file.id);
+  Future<void> _renameFile(DriveFile file) async {
+    final initial = _patches[file.id]?.name ?? file.name;
+    final controller = TextEditingController(text: initial);
+    final renamed = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
+        final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+        return AlertDialog(
+          title: const Text('Rename file'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: 'File name'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            Container(
+              decoration: BoxDecoration(
+                color: Theme.of(dialogContext).colorScheme.secondary,
+                border: Border.all(color: border, width: 2),
+              ),
+              child: TextButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(controller.text.trim()),
+                child: const Text('Save'),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+    if (!mounted || renamed == null || renamed.isEmpty) return;
+    setState(() {
+      final current = _patches[file.id] ?? const _FilePatch();
+      _patches[file.id] = current.copyWith(name: renamed);
+    });
+    _showSnack('Renamed to "$renamed" (mock).');
+  }
+
+  Future<void> _deleteMock(DriveFile file) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete file?'),
+        content: Text(
+          'This is a mock delete and only removes "${file.name}" from this view.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || ok != true) return;
+    setState(() {
+      final current = _patches[file.id] ?? const _FilePatch();
+      _patches[file.id] = current.copyWith(deleted: true);
+    });
     if (!mounted) return;
-    _showSnack('Deleted "${file.name}".');
-  }
-
-  Future<void> _exportPdf(DriveFile file) async {
-    if (file.type != AppType.docs) {
-      _showSnack('Export currently supports Docs only.');
-      return;
-    }
-    final path = await ref.read(docsDraftProvider.notifier).exportPdf(file.id);
-    if (path == null) {
-      _showSnack('Could not export PDF for this document.');
-      return;
-    }
-    _showSnack('PDF exported to: $path');
+    _showSnack('Deleted "${file.name}" (mock).');
   }
 
   void _showSnack(String message) {
@@ -200,9 +226,7 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
 
   @override
   Widget build(BuildContext context) {
-    final files = ref.watch(mockFilesProvider(widget.type));
-    final recent = files.take(6).toList();
-    final starred = files.where((f) => f.starred).toList();
+    final filesAsync = ref.watch(filesProvider(widget.type));
 
     return RefreshIndicator(
       onRefresh: _refresh,
@@ -219,52 +243,90 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
               ),
             ),
           ),
-          if (recent.isEmpty)
-            SliverToBoxAdapter(child: _EmptyState(type: widget.type))
-          else if (_mode == _ViewMode.grid)
-            SliverPadding(
-              padding: const EdgeInsets.all(16),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: 0.78,
+          ...filesAsync.when(
+            loading: () => [
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 40),
+                  child: LoadingBrute(label: 'LOADING…'),
                 ),
-                delegate: SliverChildBuilderDelegate(
-                  (_, i) => FileGridCard(
-                    file: recent[i],
-                    onTap: () => _open(recent[i]),
-                    onMenu: () => _showFileMenu(recent[i]),
+              ),
+            ],
+            error: (e, _) => [
+              SliverToBoxAdapter(
+                child: _ErrorCard(
+                  message: e.toString(),
+                  onRetry: () => ref.invalidate(filesProvider(widget.type)),
+                ),
+              ),
+            ],
+            data: (files) {
+              final patched = files
+                  .map(_applyPatch)
+                  .whereType<DriveFile>()
+                  .toList();
+              final recent = patched.take(6).toList();
+              final starred = patched.where((f) => f.starred).toList();
+              if (recent.isEmpty) {
+                return [
+                  SliverToBoxAdapter(child: _EmptyState(type: widget.type)),
+                ];
+              }
+              return [
+                if (_mode == _ViewMode.grid)
+                  SliverPadding(
+                    padding: const EdgeInsets.all(16),
+                    sliver: SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 14,
+                            crossAxisSpacing: 14,
+                            childAspectRatio: 0.78,
+                          ),
+                      delegate: SliverChildBuilderDelegate(
+                        (_, i) => FileGridCard(
+                          file: recent[i],
+                          onTap: () => _open(recent[i]),
+                          onLongPress: () => _showFileMenu(recent[i]),
+                          onMenu: () => _showFileMenu(recent[i]),
+                        ),
+                        childCount: recent.length,
+                      ),
+                    ),
+                  )
+                else
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => FileListTile(
+                        file: recent[i],
+                        onTap: () => _open(recent[i]),
+                        onLongPress: () => _showFileMenu(recent[i]),
+                        onMenu: () => _showFileMenu(recent[i]),
+                      ),
+                      childCount: recent.length,
+                    ),
                   ),
-                  childCount: recent.length,
-                ),
-              ),
-            )
-          else
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => FileListTile(
-                  file: recent[i],
-                  onTap: () => _open(recent[i]),
-                  onMenu: () => _showFileMenu(recent[i]),
-                ),
-                childCount: recent.length,
-              ),
-            ),
-          if (starred.isNotEmpty) ...[
-            const SliverToBoxAdapter(child: _SectionHeader(title: 'STARRED')),
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) => FileListTile(
-                  file: starred[i],
-                  onTap: () => _open(starred[i]),
-                  onMenu: () => _showFileMenu(starred[i]),
-                ),
-                childCount: starred.length,
-              ),
-            ),
-          ],
+                if (starred.isNotEmpty) ...[
+                  const SliverToBoxAdapter(
+                    child: _SectionHeader(title: 'STARRED'),
+                  ),
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => FileListTile(
+                        file: starred[i],
+                        onTap: () => _open(starred[i]),
+                        onLongPress: () => _showFileMenu(starred[i]),
+                        onMenu: () => _showFileMenu(starred[i]),
+                      ),
+                      childCount: starred.length,
+                    ),
+                  ),
+                ],
+              ];
+            },
+          ),
           const SliverToBoxAdapter(child: SizedBox(height: 100)),
         ],
       ),
@@ -272,59 +334,63 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
   }
 }
 
-class _ActionTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool disabled;
-  final bool danger;
-
-  const _ActionTile({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.disabled = false,
-    this.danger = false,
-  });
+class _ErrorCard extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+  const _ErrorCard({required this.message, required this.onRetry});
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final fg = Theme.of(context).colorScheme.onSurface;
-    final color = disabled
-        ? fg.withValues(alpha: 0.35)
-        : (danger ? Theme.of(context).colorScheme.error : fg);
-    return InkWell(
-      onTap: disabled ? null : onTap,
+    return Padding(
+      padding: const EdgeInsets.all(16),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: border, width: 2)),
-        ),
-        child: Row(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(border: Border.all(color: border, width: 2)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(
-                border: Border.all(color: color, width: 2),
+            Text(
+              'COULDN\'T LOAD FILES',
+              style: GoogleFonts.bebasNeue(
+                fontSize: 26,
+                letterSpacing: 2,
+                color: fg,
               ),
-              child: Icon(icon, size: 18, color: color),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                style: GoogleFonts.spaceMono(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.2,
-                  color: color,
+            const SizedBox(height: 6),
+            Text(
+              message,
+              style: GoogleFonts.spaceMono(
+                fontSize: 12,
+                color: fg.withValues(alpha: 0.75),
+              ),
+            ),
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: onRetry,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.secondary,
+                  border: Border.all(color: border, width: 2),
+                ),
+                child: Text(
+                  'RETRY',
+                  style: GoogleFonts.spaceMono(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.5,
+                    color: Colors.black,
+                  ),
                 ),
               ),
             ),
-            Icon(Icons.arrow_forward, size: 18, color: color),
           ],
         ),
       ),

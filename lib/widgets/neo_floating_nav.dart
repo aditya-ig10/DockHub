@@ -1,16 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../models/app_type.dart';
+class NavItem {
+  final IconData icon;
+  final String label;
+  const NavItem({required this.icon, required this.label});
+}
+
+const homeNavItems = <NavItem>[
+  NavItem(icon: Icons.access_time, label: 'RECENT'),
+  NavItem(icon: Icons.description_outlined, label: 'DOCS'),
+  NavItem(icon: Icons.grid_on_outlined, label: 'SHEETS'),
+  NavItem(icon: Icons.slideshow_outlined, label: 'SLIDES'),
+];
 
 class NeoFloatingNav extends StatelessWidget {
   final int currentIndex;
   final ValueChanged<int> onTap;
+  final List<NavItem> items;
 
   const NeoFloatingNav({
     super.key,
     required this.currentIndex,
     required this.onTap,
+    this.items = homeNavItems,
   });
 
   @override
@@ -20,11 +33,9 @@ class NeoFloatingNav extends StatelessWidget {
     final border = isDark ? Colors.black : Colors.white;
     final accent = Theme.of(context).colorScheme.secondary;
 
-    const types = AppType.values;
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        final itemWidth = constraints.maxWidth / types.length;
+        final itemWidth = constraints.maxWidth / items.length;
         return Container(
           decoration: BoxDecoration(
             color: bg,
@@ -49,28 +60,29 @@ class NeoFloatingNav extends StatelessWidget {
                 width: itemWidth,
                 child: Container(
                   margin: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: accent,
-                  ),
+                  decoration: BoxDecoration(color: accent),
                 ),
               ),
               Row(
-                children: List.generate(types.length, (i) {
+                children: List.generate(items.length, (i) {
                   final active = i == currentIndex;
-                  final fg = active ? Colors.black : (isDark ? Colors.black : Colors.white);
+                  final fg = active
+                      ? Colors.black
+                      : (isDark ? Colors.black : Colors.white);
                   return Expanded(
                     child: InkWell(
                       onTap: () => onTap(i),
                       child: Center(
-                        child: Row(
+                        child: Column(
                           mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(types[i].icon, size: 16, color: fg),
-                            const SizedBox(width: 6),
+                            Icon(items[i].icon, size: 16, color: fg),
+                            const SizedBox(height: 2),
                             Text(
-                              types[i].label,
+                              items[i].label,
                               style: GoogleFonts.spaceMono(
-                                fontSize: 11,
+                                fontSize: 9,
                                 fontWeight: FontWeight.bold,
                                 letterSpacing: 1,
                                 color: fg,

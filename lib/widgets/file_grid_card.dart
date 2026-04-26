@@ -2,15 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../config/constants.dart';
+import '../models/app_type.dart';
 import '../models/drive_file.dart';
 import 'neo_card.dart';
+import 'neo_tag.dart';
 
 class FileGridCard extends StatelessWidget {
   final DriveFile file;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onMenu;
 
-  const FileGridCard({super.key, required this.file, this.onTap, this.onMenu});
+  const FileGridCard({
+    super.key,
+    required this.file,
+    this.onTap,
+    this.onLongPress,
+    this.onMenu,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +29,7 @@ class FileGridCard extends StatelessWidget {
 
     return NeoCard(
       onTap: onTap,
+      onLongPress: onLongPress,
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -97,13 +107,26 @@ class FileGridCard extends StatelessWidget {
                     color: fg,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  _formatDate(file.modifiedAt),
-                  style: GoogleFonts.spaceMono(
-                    fontSize: 10,
-                    color: fg.withValues(alpha: 0.6),
-                  ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    NeoTag(
+                      label: _typeBadge(file.type),
+                      color: file.type.accent,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _formatDate(file.modifiedAt),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.spaceMono(
+                          fontSize: 10,
+                          color: fg.withValues(alpha: 0.6),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -113,8 +136,19 @@ class FileGridCard extends StatelessWidget {
     );
   }
 
+  String _typeBadge(AppType t) {
+    switch (t) {
+      case AppType.docs:
+        return 'DOC';
+      case AppType.sheets:
+        return 'SHEET';
+      case AppType.slides:
+        return 'SLIDE';
+    }
+  }
+
   String _formatDate(DateTime dt) {
-    final now = DateTime(2026, 4, 24);
+    final now = DateTime.now();
     final diff = now.difference(dt);
     if (diff.inHours < 24) return 'TODAY';
     if (diff.inDays == 1) return 'YESTERDAY';

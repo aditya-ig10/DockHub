@@ -2,7 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../config/constants.dart';
-import '../models/app_type.dart';
+
+class _BottomNavItem {
+  final String label;
+  final IconData icon;
+
+  const _BottomNavItem({required this.label, required this.icon});
+}
+
+const _bottomNavItems = <_BottomNavItem>[
+  _BottomNavItem(label: 'RECENT', icon: Icons.access_time),
+  _BottomNavItem(label: 'DOCS', icon: Icons.description_outlined),
+  _BottomNavItem(label: 'SHEETS', icon: Icons.grid_on_outlined),
+  _BottomNavItem(label: 'SLIDES', icon: Icons.slideshow_outlined),
+];
 
 class NeoBottomNav extends StatelessWidget {
   final int currentIndex;
@@ -20,8 +33,6 @@ class NeoBottomNav extends StatelessWidget {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final surface = Theme.of(context).colorScheme.surface;
 
-    const types = AppType.values;
-
     return Container(
       decoration: BoxDecoration(
         color: surface,
@@ -32,12 +43,13 @@ class NeoBottomNav extends StatelessWidget {
         child: SizedBox(
           height: 64,
           child: Row(
-            children: List.generate(types.length, (i) {
+            children: List.generate(_bottomNavItems.length, (i) {
               final active = i == currentIndex;
+              final item = _bottomNavItems[i];
               return Expanded(
                 child: _NavItem(
-                  label: types[i].label,
-                  icon: types[i].icon,
+                  label: item.label,
+                  icon: item.icon,
                   active: active,
                   onTap: () => onTap(i),
                 ),

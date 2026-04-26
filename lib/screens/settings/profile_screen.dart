@@ -4,7 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/constants.dart';
-import '../../providers/mock_data_provider.dart';
+import '../../providers/auth_provider.dart';
 import '../../widgets/neo_button.dart';
 
 class ProfileScreen extends ConsumerWidget {
@@ -12,7 +12,10 @@ class ProfileScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(mockUserProvider);
+    final user = ref.watch(currentUserProvider);
+    final name = user?.name ?? 'Guest';
+    final email = user?.email ?? '';
+    final initial = name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
     final fg = Theme.of(context).colorScheme.onSurface;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -47,7 +50,7 @@ class ProfileScreen extends ConsumerWidget {
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  user.name[0],
+                  initial,
                   style: GoogleFonts.bebasNeue(
                     fontSize: 72,
                     color: Colors.black,
@@ -57,7 +60,7 @@ class ProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 24),
               Text(
-                user.name.toUpperCase(),
+                name.toUpperCase(),
                 style: GoogleFonts.bebasNeue(
                   fontSize: 40,
                   letterSpacing: 2,
@@ -66,7 +69,7 @@ class ProfileScreen extends ConsumerWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                user.email,
+                email,
                 style: GoogleFonts.spaceMono(
                   fontSize: 13,
                   color: fg.withValues(alpha: 0.7),

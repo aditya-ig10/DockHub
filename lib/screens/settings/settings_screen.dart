@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/accent_colors.dart';
 import '../../config/constants.dart';
-import '../../providers/mock_data_provider.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../widgets/neo_button.dart';
 
@@ -15,7 +14,7 @@ class SettingsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(mockUserProvider);
+    final user = ref.watch(currentUserProvider);
     final mode = ref.watch(themeModeProvider);
     final accent = ref.watch(accentProvider);
     final fg = Theme.of(context).colorScheme.onSurface;
@@ -104,7 +103,7 @@ class SettingsScreen extends ConsumerWidget {
                               ),
                               alignment: Alignment.center,
                               child: Text(
-                                user.name[0],
+                                _initial(user?.name),
                                 style: GoogleFonts.bebasNeue(
                                   fontSize: 24,
                                   color: Colors.black,
@@ -118,7 +117,7 @@ class SettingsScreen extends ConsumerWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    user.name,
+                                    user?.name ?? 'Guest',
                                     style: GoogleFonts.spaceMono(
                                       fontSize: 14,
                                       fontWeight: FontWeight.bold,
@@ -126,7 +125,7 @@ class SettingsScreen extends ConsumerWidget {
                                     ),
                                   ),
                                   Text(
-                                    user.email,
+                                    user?.email ?? '',
                                     style: GoogleFonts.spaceMono(
                                       fontSize: 12,
                                       color: fg.withValues(alpha: 0.7),
@@ -153,8 +152,9 @@ class SettingsScreen extends ConsumerWidget {
                       fullWidth: true,
                       variant: NeoButtonVariant.danger,
                       onPressed: () async {
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.setBool(AppKeys.sessionActive, false);
+                        await ref
+                            .read(googleAuthServiceProvider)
+                            .signOut();
                         if (!context.mounted) return;
                         context.go('/login');
                       },
@@ -183,6 +183,11 @@ class SettingsScreen extends ConsumerWidget {
         ),
       ),
     );
+  }
+
+  String _initial(String? name) {
+    final trimmed = name?.trim() ?? '';
+    return trimmed.isEmpty ? '?' : trimmed[0].toUpperCase();
   }
 
   Widget _subLabel(BuildContext context, String label) {

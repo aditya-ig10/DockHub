@@ -16,4 +16,22 @@ class DriveFile {
     this.starred = false,
     this.owner,
   });
+
+  DriveFile copyWith({
+    String? id,
+    String? name,
+    AppType? type,
+    DateTime? modifiedAt,
+    bool? starred,
+    String? owner,
+  }) {
+    return DriveFile(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      type: type ?? this.type,
+      modifiedAt: modifiedAt ?? this.modifiedAt,
+      starred: starred ?? this.starred,
+      owner: owner ?? this.owner,
+    );
+  }
 }

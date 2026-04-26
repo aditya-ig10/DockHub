@@ -36,6 +36,7 @@ class TemplatePickerScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final type = this.type;
     final fg = Theme.of(context).colorScheme.onSurface;
     final templates = type == AppType.docs ? _docsTemplates : _defaultTemplates;
     return Scaffold(
@@ -76,8 +77,7 @@ class TemplatePickerScreen extends StatelessWidget {
             Expanded(
               child: GridView.builder(
                 padding: const EdgeInsets.all(16),
-                gridDelegate:
-                    const SliverGridDelegateWithFixedCrossAxisCount(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   mainAxisSpacing: 14,
                   crossAxisSpacing: 14,
@@ -91,18 +91,20 @@ class TemplatePickerScreen extends StatelessWidget {
                     type: type,
                     onUse: () {
                       context.pop();
-                      if (type == AppType.docs) {
-                        final fileId =
-                            'new_${DateTime.now().millisecondsSinceEpoch}';
-                        final templateKey = Uri.encodeComponent(
-                          t.docsTemplateKey ?? 'BLANK',
-                        );
-                        context.push(
-                          '/editor/${type.name}/$fileId?template=$templateKey',
-                        );
-                      } else {
-                        context.push('/coming-soon/${type.name}');
-                      }
+                      final fileId =
+                          'new_${DateTime.now().millisecondsSinceEpoch}';
+                      final templateKey = Uri.encodeComponent(
+                        t.docsTemplateKey ?? 'BLANK',
+                      );
+                      final encodedName = Uri.encodeQueryComponent(
+                        t.name.toUpperCase(),
+                      );
+                      final templateQuery = type == AppType.docs
+                          ? '&template=$templateKey'
+                          : '';
+                      context.push(
+                        '/editor/${type.name}/$fileId?name=$encodedName&mode=edit$templateQuery',
+                      );
                     },
                   );
                 },
@@ -148,7 +150,9 @@ class _TemplateCard extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 6, vertical: 2),
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.secondary,
                     border: Border.all(color: fg, width: 1.5),

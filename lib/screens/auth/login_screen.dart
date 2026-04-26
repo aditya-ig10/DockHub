@@ -1,24 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/constants.dart';
+import '../../providers/auth_provider.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/neo_button.dart';
 import '../../widgets/neo_text_field.dart';
 
-class LoginScreen extends StatefulWidget {
+class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _password = TextEditingController();
   bool _obscure = true;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -29,10 +32,53 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _signIn() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(AppKeys.sessionActive, true);
-    if (!mounted) return;
-    context.go('/home/docs');
+    setState(() => _busy = true);
+    try {
+      final cred = await ref
+          .read(authServiceProvider)
+          .signInWithEmail(_email.text.trim(), _password.text);
+      if (!mounted) return;
+      final user = cred.user;
+      if (user != null &&
+          user.providerData.any((p) => p.providerId == 'password') &&
+          !user.emailVerified) {
+        context.go('/verify-email');
+        return;
+      }
+      context.go('/home/recent');
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Sign in failed. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _googleSignIn() async {
+    setState(() => _busy = true);
+    try {
+      final cred = await ref.read(googleAuthServiceProvider).signInWithGoogle();
+      if (cred == null) {
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+      if (!mounted) return;
+      context.go('/home/recent');
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Google sign-in failed. $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -102,7 +148,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
-                    onPressed: () => context.push('/forgot-password'),
+                    onPressed: _busy
+                        ? null
+                        : () => context.push('/forgot-password'),
                     child: Text(
                       'FORGOT PASSWORD?',
                       style: GoogleFonts.spaceMono(
@@ -116,9 +164,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 8),
                 NeoButton(
-                  label: 'SIGN IN',
+                  label: _busy ? 'SIGNING IN…' : 'SIGN IN',
                   fullWidth: true,
-                  onPressed: _signIn,
+                  onPressed: _busy ? null : _signIn,
                 ),
                 const SizedBox(height: 20),
                 _OrDivider(),
@@ -128,12 +176,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   fullWidth: true,
                   variant: NeoButtonVariant.secondary,
                   leading: _GoogleG(),
-                  onPressed: _signIn,
+                  onPressed: _busy ? null : _googleSignIn,
                 ),
                 const SizedBox(height: 24),
                 Center(
                   child: TextButton(
-                    onPressed: () => context.push('/register'),
+                    onPressed: _busy ? null : () => context.push('/register'),
                     child: Text(
                       "DON'T HAVE AN ACCOUNT? CREATE ACCOUNT",
                       style: GoogleFonts.spaceMono(
