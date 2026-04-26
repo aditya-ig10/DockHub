@@ -6,8 +6,11 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../config/constants.dart';
 import '../../models/app_type.dart';
 import '../../models/drive_file.dart';
+import '../../providers/docs_draft_provider.dart';
 import '../../providers/files_provider.dart';
 import '../../providers/home_ui_provider.dart';
+import '../../providers/sheets_provider.dart';
+import '../../providers/slides_provider.dart';
 import '../../widgets/file_grid_card.dart';
 import '../../widgets/file_list_tile.dart';
 import '../../widgets/loading_brute.dart';
@@ -125,7 +128,7 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
         _toggleStar(file);
         break;
       case _FileAction.delete:
-        await _deleteMock(file);
+        await _deleteFile(file);
         break;
     }
   }
@@ -139,9 +142,7 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
       );
     });
     _showSnack(
-      nextStar
-          ? 'Starred "${file.name}" (mock).'
-          : 'Unstarred "${file.name}" (mock).',
+      nextStar ? 'Starred "${file.name}".' : 'Unstarred "${file.name}".',
     );
   }
 
@@ -182,21 +183,27 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
     );
     controller.dispose();
     if (!mounted || renamed == null || renamed.isEmpty) return;
-    setState(() {
-      final current = _patches[file.id] ?? const _FilePatch();
-      _patches[file.id] = current.copyWith(name: renamed);
-    });
-    _showSnack('Renamed to "$renamed" (mock).');
+    // Write rename to the real provider.
+    switch (file.type) {
+      case AppType.docs:
+        await ref.read(docsDraftProvider.notifier).rename(file.id, renamed);
+        break;
+      case AppType.sheets:
+        ref.read(sheetsProvider.notifier).rename(file.id, renamed);
+        break;
+      case AppType.slides:
+        ref.read(slidesProvider.notifier).rename(file.id, renamed);
+        break;
+    }
+    _showSnack('Renamed to "$renamed".');
   }
 
-  Future<void> _deleteMock(DriveFile file) async {
+  Future<void> _deleteFile(DriveFile file) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete file?'),
-        content: Text(
-          'This is a mock delete and only removes "${file.name}" from this view.',
-        ),
+        content: Text('"${file.name}" will be deleted from your device.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -204,18 +211,25 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
           ),
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Delete'),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
     );
     if (!mounted || ok != true) return;
-    setState(() {
-      final current = _patches[file.id] ?? const _FilePatch();
-      _patches[file.id] = current.copyWith(deleted: true);
-    });
+    switch (file.type) {
+      case AppType.docs:
+        await ref.read(docsDraftProvider.notifier).delete(file.id);
+        break;
+      case AppType.sheets:
+        await ref.read(sheetsProvider.notifier).delete(file.id);
+        break;
+      case AppType.slides:
+        await ref.read(slidesProvider.notifier).delete(file.id);
+        break;
+    }
     if (!mounted) return;
-    _showSnack('Deleted "${file.name}" (mock).');
+    _showSnack('"${file.name}" deleted.');
   }
 
   void _showSnack(String message) {
@@ -227,6 +241,7 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
   @override
   Widget build(BuildContext context) {
     final filesAsync = ref.watch(filesProvider(widget.type));
+    final driveError = ref.watch(driveListErrorProvider(widget.type));
 
     return RefreshIndicator(
       onRefresh: _refresh,
@@ -266,15 +281,14 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
                   .map(_applyPatch)
                   .whereType<DriveFile>()
                   .toList();
+              final driveOnly = patched.where((f) => f.isDriveItem).toList();
+              final localOnly = patched.where((f) => !f.isDriveItem).toList();
               final recent = patched.take(6).toList();
               final starred = patched.where((f) => f.starred).toList();
-              if (recent.isEmpty) {
-                return [
-                  SliverToBoxAdapter(child: _EmptyState(type: widget.type)),
-                ];
-              }
               return [
-                if (_mode == _ViewMode.grid)
+                if (recent.isEmpty)
+                  SliverToBoxAdapter(child: _EmptyState(type: widget.type))
+                else if (_mode == _ViewMode.grid)
                   SliverPadding(
                     padding: const EdgeInsets.all(16),
                     sliver: SliverGrid(
@@ -324,6 +338,49 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
                     ),
                   ),
                 ],
+                if (driveOnly.isNotEmpty) ...[
+                  const SliverToBoxAdapter(
+                    child: _SectionHeader(title: 'MY DRIVE'),
+                  ),
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => FileListTile(
+                        file: driveOnly[i],
+                        onTap: () => _open(driveOnly[i]),
+                        onLongPress: () => _showFileMenu(driveOnly[i]),
+                        onMenu: () => _showFileMenu(driveOnly[i]),
+                      ),
+                      childCount: driveOnly.length,
+                    ),
+                  ),
+                ] else ...[
+                  const SliverToBoxAdapter(
+                    child: _SectionHeader(title: 'MY DRIVE'),
+                  ),
+                  SliverToBoxAdapter(
+                    child: _DrivePlaceholder(
+                      message:
+                          driveError ??
+                          'No Drive files found yet. Pull to refresh after connecting Google.',
+                    ),
+                  ),
+                ],
+                if (localOnly.isNotEmpty) ...[
+                  const SliverToBoxAdapter(
+                    child: _SectionHeader(title: 'ON THIS DEVICE'),
+                  ),
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => FileListTile(
+                        file: localOnly[i],
+                        onTap: () => _open(localOnly[i]),
+                        onLongPress: () => _showFileMenu(localOnly[i]),
+                        onMenu: () => _showFileMenu(localOnly[i]),
+                      ),
+                      childCount: localOnly.length,
+                    ),
+                  ),
+                ],
               ];
             },
           ),
@@ -333,6 +390,8 @@ class _FileHomeTabState extends ConsumerState<FileHomeTab> {
     );
   }
 }
+
+// The Drive banner is now in home_screen.dart
 
 class _ErrorCard extends StatelessWidget {
   final String message;
@@ -493,6 +552,32 @@ class _EmptyState extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DrivePlaceholder extends StatelessWidget {
+  final String message;
+  const _DrivePlaceholder({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final fg = Theme.of(context).colorScheme.onSurface;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(border: Border.all(color: border, width: 2)),
+        child: Text(
+          message,
+          style: GoogleFonts.spaceMono(
+            fontSize: 11,
+            color: fg.withValues(alpha: 0.78),
+          ),
         ),
       ),
     );

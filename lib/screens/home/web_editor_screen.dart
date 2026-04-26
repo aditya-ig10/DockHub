@@ -11,15 +11,19 @@ import '../../services/webview_cookie_service.dart';
 import '../../widgets/loading_brute.dart';
 
 class WebEditorScreen extends ConsumerStatefulWidget {
-  final AppType type;
+  final AppType? type;
   final String fileId;
   final String? fileName;
+  /// If provided, [WebEditorScreen] loads this URL instead of inferring one
+  /// from [type] + [fileId]. Used for the generic Drive preview surface.
+  final String? overrideUrl;
 
   const WebEditorScreen({
     super.key,
-    required this.type,
+    this.type,
     required this.fileId,
     this.fileName,
+    this.overrideUrl,
   });
 
   @override
@@ -32,12 +36,14 @@ class _WebEditorScreenState extends ConsumerState<WebEditorScreen> {
   String? _error;
 
   String _editorUrl() {
+    if (widget.overrideUrl != null) return widget.overrideUrl!;
     switch (widget.type) {
       case AppType.sheets:
         return 'https://docs.google.com/spreadsheets/d/${widget.fileId}/edit?rm=minimal';
       case AppType.slides:
         return 'https://docs.google.com/presentation/d/${widget.fileId}/edit?rm=minimal';
       case AppType.docs:
+      case null:
         return 'https://docs.google.com/document/d/${widget.fileId}/edit?rm=minimal';
     }
   }
@@ -54,8 +60,8 @@ class _WebEditorScreenState extends ConsumerState<WebEditorScreen> {
     if (!mounted) return;
     if (token == null) {
       setState(() {
-        _error =
-            'Sign in with Google to open ${widget.type.label.toLowerCase()} files.';
+        final label = widget.type?.label.toLowerCase() ?? 'drive';
+        _error = 'Sign in with Google to open $label files.';
         _isLoading = false;
       });
       return;
@@ -99,7 +105,7 @@ class _WebEditorScreenState extends ConsumerState<WebEditorScreen> {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final title = widget.fileName?.trim().isNotEmpty == true
         ? widget.fileName!.trim()
-        : '${widget.type.singular} ${widget.fileId}';
+        : (widget.type?.singular ?? 'FILE');
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(

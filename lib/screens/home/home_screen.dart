@@ -7,13 +7,37 @@ import '../../config/constants.dart';
 import '../../models/app_type.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/home_ui_provider.dart';
+import '../../services/incoming_file_handler.dart';
 import '../../widgets/neo_floating_nav.dart';
 
-class HomeShell extends ConsumerWidget {
+// Shell navigator key exposed so IncomingFileHandler can navigate.
+final homeShellNavigatorKey = GlobalKey<NavigatorState>();
+
+class HomeShell extends ConsumerStatefulWidget {
   final Widget child;
   final String location;
 
   const HomeShell({super.key, required this.child, required this.location});
+
+  @override
+  ConsumerState<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends ConsumerState<HomeShell> {
+  @override
+  void initState() {
+    super.initState();
+    // Start listening for files shared from other apps.
+    IncomingFileHandler.instance.init(ref, homeShellNavigatorKey);
+  }
+
+  @override
+  void dispose() {
+    IncomingFileHandler.instance.dispose();
+    super.dispose();
+  }
+
+  String get location => widget.location;
 
   int get _currentIndex {
     if (location.startsWith('/home/docs')) return 1;
@@ -104,7 +128,7 @@ class HomeShell extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final shadow = Theme.of(context).shadowColor;
@@ -173,6 +197,9 @@ class HomeShell extends ConsumerWidget {
               ),
             ),
           ),
+          // ── Drive not configured banner ──────────────────────────────
+          if (user == null) _DriveNotConfiguredBanner(),
+          // ──────────────────────────────────────────────────────────────
           Padding(
             padding: const EdgeInsets.fromLTRB(0, 12, 0, 8),
             child: FractionallySizedBox(
@@ -191,7 +218,7 @@ class HomeShell extends ConsumerWidget {
                     behavior: HitTestBehavior.translucent,
                     onHorizontalDragEnd: (details) =>
                         _onHorizontalDragEnd(context, details),
-                    child: child,
+                    child: widget.child,
                   ),
                 ),
                 if (!hideFab)
@@ -224,6 +251,124 @@ class HomeShell extends ConsumerWidget {
                   ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drive-not-configured banner
+// ---------------------------------------------------------------------------
+class _DriveNotConfiguredBanner extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<_DriveNotConfiguredBanner> createState() =>
+      _DriveNotConfiguredBannerState();
+}
+
+class _DriveNotConfiguredBannerState
+    extends ConsumerState<_DriveNotConfiguredBanner> {
+  bool _dismissed = false;
+  bool _signing = false;
+
+  Future<void> _connect() async {
+    if (_signing) return;
+    setState(() => _signing = true);
+    try {
+      await ref.read(googleAuthServiceProvider).signInWithGoogle();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Sign-in failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _signing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_dismissed) return const SizedBox.shrink();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    // Use a vivid amber that works in both themes
+    const bannerColor = Color(0xFFFFC107);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: bannerColor,
+        border: Border.all(color: border, width: 2),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.15),
+            offset: const Offset(3, 3),
+            blurRadius: 0,
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.cloud_off, size: 20, color: Colors.black87),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'DRIVE NOT CONFIGURED',
+                  style: GoogleFonts.spaceMono(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.8,
+                    color: Colors.black,
+                  ),
+                ),
+                Text(
+                  'Files are saved locally. Connect to enable Drive sync.',
+                  style: GoogleFonts.spaceMono(
+                    fontSize: 9,
+                    color: Colors.black87,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          GestureDetector(
+            onTap: _connect,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black,
+                border: Border.all(color: border, width: 2),
+              ),
+              child: _signing
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      'CONNECT',
+                      style: GoogleFonts.spaceMono(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: () => setState(() => _dismissed = true),
+            child: const Icon(Icons.close, size: 18, color: Colors.black54),
           ),
         ],
       ),

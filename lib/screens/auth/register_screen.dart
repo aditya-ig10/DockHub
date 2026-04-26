@@ -78,6 +78,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     try {
       final cred = await ref.read(googleAuthServiceProvider).signInWithGoogle();
       if (cred == null) {
+        if (mounted) {
+          _showError('Google sign-in was cancelled.');
+        }
         if (mounted) setState(() => _busy = false);
         return;
       }

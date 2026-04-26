@@ -8,9 +8,16 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../data/templates/docs_templates.dart';
+import '../../models/app_type.dart';
 import '../../models/editor_mode.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/docs_draft_provider.dart';
+import '../../providers/drive_link_provider.dart';
+import '../../providers/files_provider.dart';
+import '../../services/drive_service.dart';
+import '../../widgets/drive_loading_panel.dart';
 import '../../widgets/neo_button.dart';
+import 'package:share_plus/share_plus.dart' show Share, XFile;
 
 enum _RibbonTab { text, styles, paragraph, insert }
 
@@ -166,6 +173,9 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
   _PageMarginPreset _marginPreset = _PageMarginPreset.normal;
   double _zoom = 1.0;
   late String _lastPlainText;
+  bool _loadingFromDrive = false;
+  bool _isFromDrive = false;
+  String? _driveFileId;
 
   @override
   void initState() {
@@ -198,9 +208,71 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     _lastPlainText = _controller.document.toPlainText();
     _syncCounters(_lastPlainText);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_persistNewDocumentIfNeeded());
+    // If the file came from Drive (id matches Drive's pattern) and we don't
+    // already have a local cached copy, kick off an import on the next frame.
+    final hasLocal = drafts.containsKey(widget.fileId);
+    final looksLikeDriveId =
+        RegExp(r'^[a-zA-Z0-9_\-]{20,}$').hasMatch(widget.fileId);
+    if (looksLikeDriveId) {
+      _isFromDrive = true;
+      _driveFileId = widget.fileId;
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (looksLikeDriveId && !hasLocal) {
+        await _loadFromDrive();
+      } else {
+        await _persistNewDocumentIfNeeded();
+      }
     });
+  }
+
+  Future<void> _loadFromDrive() async {
+    if (_driveFileId == null) return;
+    setState(() => _loadingFromDrive = true);
+    try {
+      final driveService = ref.read(driveServiceProvider);
+      final text = await driveService.importDocText(_driveFileId!);
+      if (!mounted) return;
+      // Replace the document with the imported plain text. Quill stores a
+      // trailing newline as a Delta op so we always end with one.
+      final normalized = text.endsWith('\n') ? text : '$text\n';
+      _controller.document = Document.fromJson([
+        {'insert': normalized},
+      ]);
+      _controller.updateSelection(
+        const TextSelection.collapsed(offset: 0),
+        ChangeSource.local,
+      );
+      _lastPlainText = _controller.document.toPlainText();
+      _syncCounters(_lastPlainText);
+      // Cache locally so subsequent opens are instant.
+      await ref
+          .read(docsDraftProvider.notifier)
+          .save(
+            fileId: widget.fileId,
+            title: _titleController.text.trim().isEmpty
+                ? 'Untitled Document'
+                : _titleController.text.trim(),
+            deltaJson: _controller.document.toDelta().toJson(),
+          );
+      // Remember the Drive id so subsequent backups overwrite the same file.
+      await ref
+          .read(driveLinkProvider.notifier)
+          .link(
+            type: AppType.docs,
+            localId: widget.fileId,
+            driveId: _driveFileId!,
+          );
+    } on DriveException catch (e) {
+      if (!mounted) return;
+      _showSnack(e.toString());
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Could not load from Drive: $e');
+    } finally {
+      if (mounted) setState(() => _loadingFromDrive = false);
+    }
   }
 
   String _fallbackTitle(DocsTemplate template) {
@@ -249,11 +321,18 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     final notifier = ref.read(docsDraftProvider.notifier);
     final exists = await notifier.hasDocument(widget.fileId);
     if (exists) return;
+    // Deduplicate the title against already-saved docs.
+    final rawTitle = _titleController.text.trim();
+    final uniqueName = notifier.uniqueTitle(
+      rawTitle.isEmpty ? 'Untitled Document' : rawTitle,
+    );
+    // Update the title field if the name was changed.
+    if (uniqueName != rawTitle) {
+      _titleController.text = uniqueName;
+    }
     await notifier.save(
       fileId: widget.fileId,
-      title: _titleController.text.trim().isEmpty
-          ? 'Untitled Document'
-          : _titleController.text.trim(),
+      title: uniqueName,
       deltaJson: _controller.document.toDelta().toJson(),
     );
   }
@@ -432,6 +511,93 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     ).showSnackBar(SnackBar(content: Text('$action (mock action in Phase 2)')));
   }
 
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _backupToDrive() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) {
+      _showSnack('Sign in with Google to enable Drive backup.');
+      return;
+    }
+    final firebaseUser = ref.read(authStateProvider).value;
+    final isGoogleUser =
+        firebaseUser?.providerData.any((p) => p.providerId == 'google.com') ??
+        false;
+    if (!isGoogleUser) {
+      // Trigger interactive sign-in to attach a Google identity to this account.
+      _showSnack('Connect Google to back up to Drive…');
+      final token = await ref
+          .read(googleAuthServiceProvider)
+          .signInInteractive();
+      if (token == null) {
+        _showSnack('Google sign-in cancelled.');
+        return;
+      }
+    }
+
+    _showSnack('Backing up to Drive…');
+    try {
+      final draft = ref.read(docsDraftProvider)[widget.fileId];
+      final title = (draft?.title ?? _titleController.text).trim().isEmpty
+          ? 'Untitled Document'
+          : (draft?.title ?? _titleController.text).trim();
+      final plainText = _controller.document.toPlainText();
+      final existingDriveId = ref
+          .read(driveLinkProvider.notifier)
+          .driveIdFor(AppType.docs, widget.fileId);
+
+      final driveFile = await ref
+          .read(driveServiceProvider)
+          .backupDoc(
+            name: title,
+            plainText: plainText.isEmpty ? ' ' : plainText,
+            driveFileId: existingDriveId,
+          );
+
+      await ref
+          .read(driveLinkProvider.notifier)
+          .link(
+            type: AppType.docs,
+            localId: widget.fileId,
+            driveId: driveFile.id,
+          );
+
+      // Refresh Drive listings so MY DRIVE section shows the new file.
+      ref.invalidate(filesProvider(AppType.docs));
+
+      if (mounted) {
+        _showSnack('Backed up "${driveFile.name}" to Drive ✓');
+      }
+    } on DriveException catch (e) {
+      // Offer one-tap re-sign-in if Drive auth needs refreshing.
+      if (mounted && e.needsReconnect) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Drive sign-in expired.'),
+            action: SnackBarAction(
+              label: 'RECONNECT',
+              onPressed: () async {
+                final token = await ref
+                    .read(googleAuthServiceProvider)
+                    .signInInteractive();
+                if (token != null) unawaited(_backupToDrive());
+              },
+            ),
+          ),
+        );
+      } else if (mounted) {
+        _showSnack('Drive backup failed: $e');
+      }
+    } catch (e) {
+      if (mounted) _showSnack('Drive backup failed: $e');
+    }
+  }
+
   Future<void> _exportAsPdf() async {
     final path = await ref
         .read(docsDraftProvider.notifier)
@@ -446,6 +612,23 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('PDF exported to: $path')));
+  }
+
+  /// Exports the doc as PDF then launches the system Open-In / Share sheet
+  /// so the user can open it in any external app (PDF viewer, email, etc.).
+  Future<void> _openInExternalApp() async {
+    _showActionSnack('Preparing document…');
+    final path = await ref
+        .read(docsDraftProvider.notifier)
+        .exportPdf(widget.fileId);
+    if (!mounted) return;
+    if (path == null) {
+      _showActionSnack('Could not prepare document for sharing.');
+      return;
+    }
+    await Share.shareXFiles([
+      XFile(path),
+    ], subject: _titleController.text.trim());
   }
 
   Future<void> _openPageSettingsSheet() async {
@@ -647,23 +830,11 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
               child: NeoButton(
                 label: 'EDIT',
                 variant: NeoButtonVariant.accent,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 onPressed: () => setState(() => _mode = EditorMode.edit),
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: NeoButton(
-                label: 'DONE',
-                variant: NeoButtonVariant.primary,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                onPressed: () {
-                  _saveNow();
-                  setState(() => _mode = EditorMode.view);
-                },
               ),
             ),
           _HeaderIconButton(
@@ -687,6 +858,12 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
             tooltip: 'More',
             onSelected: (value) {
               switch (value) {
+                case 'backup':
+                  unawaited(_backupToDrive());
+                  break;
+                case 'openin':
+                  unawaited(_openInExternalApp());
+                  break;
                 case 'pdf':
                   unawaited(_exportAsPdf());
                   break;
@@ -701,11 +878,31 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
                   break;
               }
             },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'pdf', child: Text('Export as PDF')),
-              PopupMenuItem(value: 'docx', child: Text('Export as DOCX')),
-              PopupMenuItem(value: 'rename', child: Text('Rename')),
-              PopupMenuItem(value: 'delete', child: Text('Delete')),
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'backup',
+                child: Row(
+                  children: const [
+                    Icon(Icons.cloud_upload_outlined, size: 16),
+                    SizedBox(width: 8),
+                    Text('Backup to Drive'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'openin',
+                child: Row(
+                  children: const [
+                    Icon(Icons.open_in_new, size: 16),
+                    SizedBox(width: 8),
+                    Text('Open in…'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(value: 'pdf', child: Text('Export as PDF')),
+              const PopupMenuItem(value: 'docx', child: Text('Export as DOCX')),
+              const PopupMenuItem(value: 'rename', child: Text('Rename')),
+              const PopupMenuItem(value: 'delete', child: Text('Delete')),
             ],
             child: const _HeaderIconButton(
               icon: Icons.more_vert,
@@ -1211,25 +1408,45 @@ class _DocsEditorScreenState extends ConsumerState<DocsEditorScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: Column(
+        child: Stack(
           children: [
-            _buildTopBar(context, wideLayout),
-            if (!_focusMode && _mode.isEdit) _buildRibbonTabs(context),
-            if (!_focusMode && _mode.isEdit) _buildRibbonPanel(context),
-            Expanded(
-              child: Row(
-                children: [
-                  Expanded(child: _buildEditorWorkspace(context)),
-                  if (wideLayout && !_focusMode && _mode.isEdit)
-                    _buildSidePanel(context),
-                ],
-              ),
+            Column(
+              children: [
+                _buildTopBar(context, wideLayout),
+                if (_isFromDrive) _buildDriveSourceStrip(context),
+                if (!_focusMode && _mode.isEdit) _buildRibbonTabs(context),
+                if (!_focusMode && _mode.isEdit) _buildRibbonPanel(context),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Expanded(child: _buildEditorWorkspace(context)),
+                      if (wideLayout && !_focusMode && _mode.isEdit)
+                        _buildSidePanel(context),
+                    ],
+                  ),
+                ),
+                if (!_focusMode) _buildStatusBar(context),
+              ],
             ),
-            if (!_focusMode) _buildStatusBar(context),
+            if (_loadingFromDrive)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: 0.85,
+                  ),
+                  child: const Center(
+                    child: DriveLoadingPanel(label: 'LOADING FROM DRIVE…'),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildDriveSourceStrip(BuildContext context) {
+    return DriveSourceStrip(loading: _loadingFromDrive);
   }
 }
 

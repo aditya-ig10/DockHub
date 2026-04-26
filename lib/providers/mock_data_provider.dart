@@ -4,31 +4,20 @@ import '../models/app_type.dart';
 import '../models/app_user.dart';
 import '../models/drive_file.dart';
 import 'docs_draft_provider.dart';
+import 'sheets_provider.dart';
+import 'slides_provider.dart';
 
+// ---------------------------------------------------------------------------
+// mockUserProvider — kept for compatibility; real user comes from authProvider
+// ---------------------------------------------------------------------------
 const mockUser = AppUser(name: 'Alex Doe', email: 'alex@dockhub.app');
-
-final _minimalSheets = <DriveFile>[
-  DriveFile(
-    id: 's_min_1',
-    name: 'Sheets Sample',
-    type: AppType.sheets,
-    modifiedAt: DateTime(2026, 4, 24, 9, 0),
-    starred: true,
-  ),
-];
-
-final _minimalSlides = <DriveFile>[
-  DriveFile(
-    id: 'p_min_1',
-    name: 'Slides Sample',
-    type: AppType.slides,
-    modifiedAt: DateTime(2026, 4, 24, 9, 15),
-    starred: true,
-  ),
-];
-
 final mockUserProvider = Provider<AppUser>((ref) => mockUser);
 
+// ---------------------------------------------------------------------------
+// mockFilesProvider — now sourced from real local persistence, not hardcoded.
+// For Sheets and Slides we read the persisted notifier state, so data survives
+// restarts and reflects actual edits the user made.
+// ---------------------------------------------------------------------------
 final mockFilesProvider = Provider.family<List<DriveFile>, AppType>((
   ref,
   type,
@@ -36,23 +25,43 @@ final mockFilesProvider = Provider.family<List<DriveFile>, AppType>((
   switch (type) {
     case AppType.docs:
       final drafts = ref.watch(docsDraftProvider);
-      final docs =
-          drafts.values
-              .map(
-                (draft) => DriveFile(
-                  id: draft.fileId,
-                  name: draft.title,
-                  type: AppType.docs,
-                  modifiedAt: draft.updatedAt,
-                ),
-              )
-              .toList()
-            ..sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
-      return docs;
+      return drafts.values
+          .map(
+            (draft) => DriveFile(
+              id: draft.fileId,
+              name: draft.title,
+              type: AppType.docs,
+              modifiedAt: draft.updatedAt,
+            ),
+          )
+          .toList()
+        ..sort((a, b) => b.modifiedAt.compareTo(a.modifiedAt));
+
     case AppType.sheets:
-      return _minimalSheets;
+      final sheets = ref.watch(sheetsProvider);
+      return sheets.values
+          .map(
+            (s) => DriveFile(
+              id: s.id,
+              name: s.name,
+              type: AppType.sheets,
+              modifiedAt: DateTime.now(),
+            ),
+          )
+          .toList();
+
     case AppType.slides:
-      return _minimalSlides;
+      final slides = ref.watch(slidesProvider);
+      return slides.values
+          .map(
+            (p) => DriveFile(
+              id: p.id,
+              name: p.name,
+              type: AppType.slides,
+              modifiedAt: DateTime.now(),
+            ),
+          )
+          .toList();
   }
 });
 

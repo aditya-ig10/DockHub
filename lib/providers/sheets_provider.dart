@@ -1,146 +1,197 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/sheet_data.dart';
 
-SheetData _buildBudgetSheet() {
-  final sheet1 = SheetTab(name: 'Sheet1');
-  void put(String key, String raw, {CellFormat? format}) {
-    sheet1.cells[key] = CellData(
-      rawValue: raw,
-      displayValue: raw,
-      format: format ?? const CellFormat(),
+// ---------------------------------------------------------------------------
+// Serialisation helpers
+// ---------------------------------------------------------------------------
+
+Color? _colorFromInt(dynamic v) =>
+    v == null ? null : Color(v as int);
+
+int? _colorToInt(Color? c) => c?.toARGB32();
+
+CellFormat _fmtFromMap(Map<String, dynamic> m) => CellFormat(
+      bold: m['bold'] as bool? ?? false,
+      italic: m['italic'] as bool? ?? false,
+      underline: m['underline'] as bool? ?? false,
+      fontSize: (m['fontSize'] as num?)?.toDouble() ?? 11,
+      fontFamily: m['fontFamily'] as String? ?? 'Space Mono',
+      textColor: _colorFromInt(m['textColor']),
+      fillColor: _colorFromInt(m['fillColor']),
+      alignment: TextAlign.values.firstWhere(
+          (e) => e.name == (m['alignment'] as String?),
+          orElse: () => TextAlign.left),
+      numberFormat: m['numberFormat'] as String? ?? 'general',
     );
-  }
 
-  const headerFmt = CellFormat(
-    bold: true,
-    fillColor: Color(0xFFE0E0E0),
-    alignment: TextAlign.center,
-  );
-  const totalFmt = CellFormat(
-    bold: true,
-    fillColor: Color(0xFFFFE500),
-  );
+Map<String, dynamic> _fmtToMap(CellFormat f) => {
+      'bold': f.bold,
+      'italic': f.italic,
+      'underline': f.underline,
+      'fontSize': f.fontSize,
+      'fontFamily': f.fontFamily,
+      'textColor': _colorToInt(f.textColor),
+      'fillColor': _colorToInt(f.fillColor),
+      'alignment': f.alignment.name,
+      'numberFormat': f.numberFormat,
+    };
 
-  // Headers
-  put('A1', 'Category', format: headerFmt);
-  put('B1', 'Jan', format: headerFmt);
-  put('C1', 'Feb', format: headerFmt);
-  put('D1', 'Mar', format: headerFmt);
-  put('E1', 'Total', format: headerFmt);
-
-  // Rows
-  final categories = [
-    ['Rent', '15000', '15000', '15000'],
-    ['Food', '6500', '7200', '6800'],
-    ['Transport', '2400', '2200', '2600'],
-    ['Utilities', '1800', '1900', '1850'],
-    ['Entertainment', '1200', '950', '1500'],
-  ];
-  for (var i = 0; i < categories.length; i++) {
-    final row = i + 2;
-    put('A$row', categories[i][0]);
-    put('B$row', categories[i][1]);
-    put('C$row', categories[i][2]);
-    put('D$row', categories[i][3]);
-    put('E$row', '=B$row+C$row+D$row');
-  }
-
-  // Totals row
-  put('A7', 'Total', format: totalFmt);
-  put('B7', '=SUM(B2:B6)', format: totalFmt);
-  put('C7', '=SUM(C2:C6)', format: totalFmt);
-  put('D7', '=SUM(D2:D6)', format: totalFmt);
-  put('E7', '=SUM(E2:E6)', format: totalFmt);
-
-  final sheet2 = SheetTab(name: 'Notes');
-  sheet2.cells['A1'] = const CellData(
-    rawValue: 'Notes',
-    displayValue: 'Notes',
-    format: CellFormat(bold: true),
-  );
-  sheet2.cells['A2'] = const CellData(
-    rawValue: 'Add observations here',
-    displayValue: 'Add observations here',
-  );
-
-  return SheetData(
-    id: 's_min_1',
-    name: 'Budget 2024',
-    tabs: [sheet1, sheet2],
-  );
-}
-
-SheetData _buildInventorySheet() {
-  final sheet1 = SheetTab(name: 'Inventory');
-  void put(String key, String raw, {CellFormat? format}) {
-    sheet1.cells[key] = CellData(
-      rawValue: raw,
-      displayValue: raw,
-      format: format ?? const CellFormat(),
+CellData _cellFromMap(Map<String, dynamic> m) => CellData(
+      rawValue: m['rawValue'] as String? ?? '',
+      displayValue: m['displayValue'] as String? ?? '',
+      format: _fmtFromMap((m['format'] as Map<String, dynamic>?) ?? {}),
     );
-  }
 
-  const headerFmt = CellFormat(bold: true, fillColor: Color(0xFFB7E778));
+Map<String, dynamic> _cellToMap(CellData c) => {
+      'rawValue': c.rawValue,
+      'displayValue': c.displayValue,
+      'format': _fmtToMap(c.format),
+    };
 
-  put('A1', 'SKU', format: headerFmt);
-  put('B1', 'Product', format: headerFmt);
-  put('C1', 'Qty', format: headerFmt);
-  put('D1', 'Price', format: headerFmt);
-  put('E1', 'Value', format: headerFmt);
-
-  final products = [
-    ['SKU-001', 'Notebook', '120', '49'],
-    ['SKU-002', 'Pen Pack', '300', '99'],
-    ['SKU-003', 'Marker Set', '85', '249'],
-    ['SKU-004', 'Sticky Notes', '210', '89'],
-    ['SKU-005', 'Tape Roll', '60', '149'],
-  ];
-  for (var i = 0; i < products.length; i++) {
-    final row = i + 2;
-    put('A$row', products[i][0]);
-    put('B$row', products[i][1]);
-    put('C$row', products[i][2]);
-    put('D$row', products[i][3]);
-    put('E$row', '=C$row*D$row');
-  }
-  put('A7', 'Total Value', format: const CellFormat(bold: true));
-  put('E7', '=SUM(E2:E6)',
-      format: const CellFormat(bold: true, fillColor: Color(0xFFFFE500)));
-
-  return SheetData(
-    id: 's_min_2',
-    name: 'Inventory',
-    tabs: [sheet1],
+SheetTab _tabFromMap(Map<String, dynamic> m) {
+  final tab = SheetTab(
+    name: m['name'] as String? ?? 'Sheet1',
+    rowHeights: {
+      for (final e in ((m['rowHeights'] as Map?) ?? {}).entries)
+        int.parse(e.key as String): (e.value as num).toDouble()
+    },
+    colWidths: {
+      for (final e in ((m['colWidths'] as Map?) ?? {}).entries)
+        int.parse(e.key as String): (e.value as num).toDouble()
+    },
   );
+  final cells = m['cells'] as Map<String, dynamic>? ?? {};
+  for (final entry in cells.entries) {
+    tab.cells[entry.key] =
+        _cellFromMap(entry.value as Map<String, dynamic>);
+  }
+  return tab;
 }
 
-SheetData _buildBlankSheet(String id, String name) {
-  return SheetData(
-    id: id,
-    name: name,
-    tabs: [SheetTab(name: 'Sheet1')],
-  );
-}
+Map<String, dynamic> _tabToMap(SheetTab t) => {
+      'name': t.name,
+      'cells': {for (final e in t.cells.entries) e.key: _cellToMap(e.value)},
+      'rowHeights': {for (final e in t.rowHeights.entries) '${e.key}': e.value},
+      'colWidths': {for (final e in t.colWidths.entries) '${e.key}': e.value},
+    };
+
+SheetData _sheetFromMap(Map<String, dynamic> m) => SheetData(
+      id: m['id'] as String,
+      name: m['name'] as String? ?? 'Untitled Sheet',
+      tabs: (m['tabs'] as List<dynamic>)
+          .map((t) => _tabFromMap(t as Map<String, dynamic>))
+          .toList(),
+      activeTabIndex: m['activeTabIndex'] as int? ?? 0,
+    );
+
+Map<String, dynamic> _sheetToMap(SheetData s) => {
+      'id': s.id,
+      'name': s.name,
+      'tabs': s.tabs.map(_tabToMap).toList(),
+      'activeTabIndex': s.activeTabIndex,
+    };
+
+
+SheetData _buildBlankSheet(String id, String name) =>
+    SheetData(id: id, name: name, tabs: [SheetTab(name: 'Sheet1')]);
+
 
 class SheetsNotifier extends StateNotifier<Map<String, SheetData>> {
-  SheetsNotifier()
-      : super({
-          's_min_1': _buildBudgetSheet(),
-          's_min_2': _buildInventorySheet(),
-        });
+  SheetsNotifier() : super(const {}) {
+    _bootstrap();
+  }
+
+  // ── Disk helpers ──────────────────────────────────────────────────────────
+
+  Future<Directory> _sheetsDir() async {
+    final base = Platform.isAndroid
+        ? (await getExternalStorageDirectory() ??
+            await getApplicationDocumentsDirectory())
+        : await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}/DockHub/Sheets');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  String _safeId(String id) => id.replaceAll(RegExp(r'[^a-zA-Z0-9_\-]'), '_');
+
+  Future<File> _fileFor(String id) async {
+    final dir = await _sheetsDir();
+    return File('${dir.path}/${_safeId(id)}.json');
+  }
+
+  /// Load all persisted sheets from disk (merges with in-memory defaults).
+  Future<void> _bootstrap() async {
+    try {
+      final dir = await _sheetsDir();
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.json'))
+          .toList();
+
+      final loaded = <String, SheetData>{};
+      for (final file in files) {
+        try {
+          final raw = await file.readAsString();
+          final map = jsonDecode(raw) as Map<String, dynamic>;
+          final sheet = _sheetFromMap(map);
+          loaded[sheet.id] = sheet;
+        } catch (e) {
+          debugPrint('Skip invalid sheet file ${file.path}: $e');
+        }
+      }
+
+      if (loaded.isNotEmpty) {
+        // Persisted data overrides in-memory defaults for same IDs.
+        state = {...state, ...loaded};
+      }
+    } catch (e) {
+      debugPrint('SheetsNotifier._bootstrap error: $e');
+    }
+  }
+
+  Future<void> _saveToDisk(String id, SheetData data) async {
+    try {
+      final file = await _fileFor(id);
+      await file.writeAsString(jsonEncode(_sheetToMap(data)));
+    } catch (e) {
+      debugPrint('SheetsNotifier._saveToDisk error: $e');
+    }
+  }
+
+  // ── Public API ────────────────────────────────────────────────────────────
+
+  /// Returns the unique name "base", "base (2)", "base (3)" … based on existing names.
+  String uniqueName(String base) {
+    final existingNames = state.values.map((s) => s.name).toSet();
+    if (!existingNames.contains(base)) return base;
+    var i = 2;
+    while (existingNames.contains('$base ($i)')) {
+      i++;
+    }
+    return '$base ($i)';
+  }
 
   SheetData getOrCreate(String id, {String? name}) {
     final existing = state[id];
     if (existing != null) return existing;
-    final created = _buildBlankSheet(id, name ?? 'Untitled Sheet');
+    final finalName = uniqueName(name ?? 'Untitled Sheet');
+    final created = _buildBlankSheet(id, finalName);
     state = {...state, id: created};
+    _saveToDisk(id, created);
     return created;
   }
 
   void update(String id, SheetData data) {
     state = {...state, id: data};
+    _saveToDisk(id, data);
   }
 
   void rename(String id, String name) {
@@ -148,6 +199,18 @@ class SheetsNotifier extends StateNotifier<Map<String, SheetData>> {
     if (existing == null) return;
     existing.name = name;
     state = {...state};
+    _saveToDisk(id, existing);
+  }
+
+  Future<void> delete(String id) async {
+    final next = {...state}..remove(id);
+    state = next;
+    try {
+      final file = await _fileFor(id);
+      if (await file.exists()) await file.delete();
+    } catch (e) {
+      debugPrint('SheetsNotifier.delete error: $e');
+    }
   }
 }
 

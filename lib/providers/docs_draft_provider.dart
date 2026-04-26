@@ -80,7 +80,8 @@ class DocsDraftNotifier extends StateNotifier<Map<String, DocsDraft>> {
 
   Future<Directory> _documentsDirectory() async {
     final base = await _baseStorageDirectory();
-    final docsDir = Directory('${base.path}/Documents');
+    // All DockHub files live under <documents>/DockHub/
+    final docsDir = Directory('${base.path}/DockHub/Docs');
     if (!await docsDir.exists()) {
       await docsDir.create(recursive: true);
     }
@@ -100,6 +101,18 @@ class DocsDraftNotifier extends StateNotifier<Map<String, DocsDraft>> {
   Future<String> documentsDirectoryPath() async {
     final docsDir = await _documentsDirectory();
     return docsDir.path;
+  }
+
+  /// Returns a unique title by appending "(2)", "(3)" … if needed.
+  String uniqueTitle(String base) {
+    final normalised = base.trim().isEmpty ? 'Untitled Document' : base.trim();
+    final existingTitles = state.values.map((d) => d.title).toSet();
+    if (!existingTitles.contains(normalised)) return normalised;
+    var i = 2;
+    while (existingTitles.contains('$normalised ($i)')) {
+      i++;
+    }
+    return '$normalised ($i)';
   }
 
   Future<bool> hasDocument(String fileId) async {

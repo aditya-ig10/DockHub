@@ -1,13 +1,21 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/constants.dart';
+import '../../models/app_type.dart';
 import '../../models/editor_mode.dart';
 import '../../models/sheet_data.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/drive_link_provider.dart';
+import '../../providers/files_provider.dart';
 import '../../providers/sheets_provider.dart';
+import '../../services/drive_service.dart';
 import '../../services/formula_engine.dart';
+import '../../widgets/drive_loading_panel.dart';
 import '../../widgets/neo_button.dart';
 
 class SheetsEditorScreen extends ConsumerStatefulWidget {
@@ -40,6 +48,8 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
   late TextEditingController _titleController;
   bool _saving = false;
   bool _titleEditing = false;
+  bool _loadingFromDrive = false;
+  bool _isFromDrive = false;
 
   @override
   void initState() {
@@ -47,14 +57,124 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
     _mode = widget.mode;
     _formulaController = TextEditingController();
     _titleController = TextEditingController();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    final looksLikeDriveId =
+        RegExp(r'^[a-zA-Z0-9_\-]{20,}$').hasMatch(widget.fileId);
+    _isFromDrive = looksLikeDriveId;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final hasLocal = ref.read(sheetsProvider).containsKey(widget.fileId);
       final data = ref
           .read(sheetsProvider.notifier)
           .getOrCreate(widget.fileId, name: widget.fileName);
       _titleController.text = data.name;
       _syncFormulaBar();
-      setState(() {});
+      if (mounted) setState(() {});
+
+      if (looksLikeDriveId && !hasLocal) {
+        await _loadFromDrive();
+      }
     });
+  }
+
+  Future<void> _loadFromDrive() async {
+    setState(() => _loadingFromDrive = true);
+    try {
+      final csv = await ref
+          .read(driveServiceProvider)
+          .importSheetCsv(widget.fileId);
+      if (!mounted) return;
+      _populateActiveTabFromCsv(csv);
+      // Persist locally so subsequent opens are instant.
+      ref.read(sheetsProvider.notifier).update(widget.fileId, _data);
+      await ref
+          .read(driveLinkProvider.notifier)
+          .link(
+            type: AppType.sheets,
+            localId: widget.fileId,
+            driveId: widget.fileId,
+          );
+      _syncFormulaBar();
+    } on DriveException catch (e) {
+      if (!mounted) return;
+      _showSnack(e.toString());
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Could not load from Drive: $e');
+    } finally {
+      if (mounted) setState(() => _loadingFromDrive = false);
+    }
+  }
+
+  void _populateActiveTabFromCsv(String csv) {
+    final tab = _data.activeTab;
+    tab.cells.clear();
+    final rows = _parseCsv(csv);
+    for (var r = 0; r < rows.length; r++) {
+      final fields = rows[r];
+      for (var c = 0; c < fields.length; c++) {
+        final value = fields[c];
+        if (value.isEmpty) continue;
+        tab.cells[CellAddress(r, c).key] = CellData(
+          rawValue: value,
+          displayValue: value,
+        );
+      }
+    }
+    // Bold the first row as a header by default.
+    if (rows.isNotEmpty) {
+      for (var c = 0; c < rows.first.length; c++) {
+        final key = CellAddress(0, c).key;
+        final cell = tab.cells[key];
+        if (cell != null) {
+          tab.cells[key] = cell.copyWith(
+            format: cell.format.copyWith(bold: true),
+          );
+        }
+      }
+    }
+    setState(() {});
+  }
+
+  List<List<String>> _parseCsv(String csv) {
+    final rows = <List<String>>[];
+    final field = StringBuffer();
+    final row = <String>[];
+    var inQuotes = false;
+    for (var i = 0; i < csv.length; i++) {
+      final ch = csv[i];
+      if (inQuotes) {
+        if (ch == '"') {
+          if (i + 1 < csv.length && csv[i + 1] == '"') {
+            field.write('"');
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field.write(ch);
+        }
+      } else {
+        if (ch == '"') {
+          inQuotes = true;
+        } else if (ch == ',') {
+          row.add(field.toString());
+          field.clear();
+        } else if (ch == '\n' || ch == '\r') {
+          if (ch == '\r' && i + 1 < csv.length && csv[i + 1] == '\n') i++;
+          row.add(field.toString());
+          field.clear();
+          rows.add(List<String>.from(row));
+          row.clear();
+        } else {
+          field.write(ch);
+        }
+      }
+    }
+    if (field.isNotEmpty || row.isNotEmpty) {
+      row.add(field.toString());
+      rows.add(row);
+    }
+    return rows;
   }
 
   @override
@@ -88,8 +208,11 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
     final existing = cells[_selected.key] ?? const CellData();
     cells[_selected.key] = existing.copyWith(
       rawValue: raw,
-      displayValue:
-          FormulaEngine.formatDisplay(raw, existing.format.numberFormat, cells),
+      displayValue: FormulaEngine.formatDisplay(
+        raw,
+        existing.format.numberFormat,
+        cells,
+      ),
     );
     _recomputeAll();
     _markSaving();
@@ -116,6 +239,11 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
     await Future.delayed(const Duration(milliseconds: 800));
     if (!mounted) return;
     setState(() => _saving = false);
+  }
+
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
   void _updateSelectedFormat(CellFormat Function(CellFormat) fn) {
@@ -169,6 +297,105 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
     });
   }
 
+  String _csvFromActiveTab() {
+    final tab = _data.activeTab;
+    int maxRow = 0;
+    int maxCol = 0;
+    for (final key in tab.cells.keys) {
+      final addr = CellAddress.parse(key);
+      if (addr == null) continue;
+      if (addr.row > maxRow) maxRow = addr.row;
+      if (addr.col > maxCol) maxCol = addr.col;
+    }
+    final buf = StringBuffer();
+    for (var r = 0; r <= maxRow; r++) {
+      final fields = <String>[];
+      for (var c = 0; c <= maxCol; c++) {
+        final cell = tab.cells[CellAddress(r, c).key];
+        final value = cell?.displayValue.isNotEmpty == true
+            ? cell!.displayValue
+            : (cell?.rawValue ?? '');
+        fields.add(_csvEscape(value));
+      }
+      buf.writeln(fields.join(','));
+    }
+    return buf.toString();
+  }
+
+  String _csvEscape(String value) {
+    final needsQuote =
+        value.contains(',') || value.contains('"') || value.contains('\n');
+    final escaped = value.replaceAll('"', '""');
+    return needsQuote ? '"$escaped"' : escaped;
+  }
+
+  Future<void> _backupToDrive() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) {
+      _showSnack('Sign in with Google to enable Drive backup.');
+      return;
+    }
+    final firebaseUser = ref.read(authStateProvider).value;
+    final isGoogleUser =
+        firebaseUser?.providerData.any((p) => p.providerId == 'google.com') ??
+        false;
+    if (!isGoogleUser) {
+      _showSnack('Connect Google to back up to Drive…');
+      final token = await ref
+          .read(googleAuthServiceProvider)
+          .signInInteractive();
+      if (token == null) {
+        _showSnack('Google sign-in cancelled.');
+        return;
+      }
+    }
+
+    _showSnack('Backing up to Drive…');
+    try {
+      final csv = _csvFromActiveTab();
+      final existingDriveId = ref
+          .read(driveLinkProvider.notifier)
+          .driveIdFor(AppType.sheets, widget.fileId);
+      final driveFile = await ref
+          .read(driveServiceProvider)
+          .backupSheet(
+            name: _data.name,
+            csv: csv.isEmpty ? '\n' : csv,
+            driveFileId: existingDriveId,
+          );
+      await ref
+          .read(driveLinkProvider.notifier)
+          .link(
+            type: AppType.sheets,
+            localId: widget.fileId,
+            driveId: driveFile.id,
+          );
+      ref.invalidate(filesProvider(AppType.sheets));
+      if (mounted) _showSnack('Backed up "${driveFile.name}" to Drive ✓');
+    } on DriveException catch (e) {
+      if (mounted && e.needsReconnect) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Drive sign-in expired.'),
+            action: SnackBarAction(
+              label: 'RECONNECT',
+              onPressed: () async {
+                final token = await ref
+                    .read(googleAuthServiceProvider)
+                    .signInInteractive();
+                if (token != null) unawaited(_backupToDrive());
+              },
+            ),
+          ),
+        );
+      } else if (mounted) {
+        _showSnack('Drive backup failed: $e');
+      }
+    } catch (e) {
+      if (mounted) _showSnack('Drive backup failed: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     // Watch provider to refresh on changes.
@@ -179,17 +406,39 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
-        child: Column(
+        child: Stack(
           children: [
-            _buildAppBar(border),
-            _buildFormulaBar(border),
-            if (_mode.isEdit) _buildToolbar(border),
-            Expanded(child: _buildSheetGrid()),
-            _buildTabBar(border),
+            Column(
+              children: [
+                _buildAppBar(border),
+                if (_isFromDrive) _buildDriveStrip(),
+                _buildFormulaBar(border),
+                if (_mode.isEdit) _buildToolbar(border),
+                Expanded(child: _buildSheetGrid()),
+                _buildTabBar(border),
+              ],
+            ),
+            if (_loadingFromDrive)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: 0.85,
+                  ),
+                  child: const Center(
+                    child: DriveLoadingPanel(
+                      label: 'LOADING SHEET FROM DRIVE…',
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildDriveStrip() {
+    return DriveSourceStrip(loading: _loadingFromDrive);
   }
 
   Widget _buildAppBar(Color border) {
@@ -263,13 +512,6 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
               variant: NeoButtonVariant.accent,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               onPressed: _toggleMode,
-            )
-          else
-            NeoButton(
-              label: 'DONE',
-              variant: NeoButtonVariant.primary,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              onPressed: _toggleMode,
             ),
           const SizedBox(width: 8),
           PopupMenuButton<String>(
@@ -277,27 +519,47 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
             icon: Icon(Icons.more_vert, color: fg),
             color: Theme.of(context).colorScheme.surface,
             shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.zero),
+              borderRadius: BorderRadius.zero,
+            ),
             onSelected: (v) {
               switch (v) {
+                case 'backup':
+                  unawaited(_backupToDrive());
+                  break;
                 case 'export':
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Export (mock)')),
                   );
                   break;
                 case 'share':
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Share (mock)')),
-                  );
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('Share (mock)')));
                   break;
                 case 'print':
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Print (mock)')),
-                  );
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(const SnackBar(content: Text('Print (mock)')));
                   break;
               }
             },
             itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'backup',
+                child: Row(
+                  children: [
+                    const Icon(Icons.cloud_upload_outlined, size: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Backup to Drive',
+                      style: GoogleFonts.spaceMono(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               _menuItem('export', 'Export CSV', accent),
               _menuItem('share', 'Share', accent),
               _menuItem('print', 'Print', accent),
@@ -313,10 +575,7 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
       value: value,
       child: Text(
         label,
-        style: GoogleFonts.spaceMono(
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-        ),
+        style: GoogleFonts.spaceMono(fontSize: 12, fontWeight: FontWeight.bold),
       ),
     );
   }
@@ -335,7 +594,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
             width: 32,
             height: 32,
             alignment: Alignment.center,
-            decoration: BoxDecoration(border: Border.all(color: border, width: 1)),
+            decoration: BoxDecoration(
+              border: Border.all(color: border, width: 1),
+            ),
             child: Text(
               'fx',
               style: GoogleFonts.spaceMono(
@@ -350,7 +611,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
             width: 60,
             height: 32,
             alignment: Alignment.center,
-            decoration: BoxDecoration(border: Border.all(color: border, width: 1)),
+            decoration: BoxDecoration(
+              border: Border.all(color: border, width: 1),
+            ),
             child: Text(
               _selected.key,
               style: GoogleFonts.spaceMono(
@@ -364,7 +627,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
           Expanded(
             child: Container(
               height: 32,
-              decoration: BoxDecoration(border: Border.all(color: border, width: 1)),
+              decoration: BoxDecoration(
+                border: Border.all(color: border, width: 1),
+              ),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: TextField(
                 controller: _formulaController,
@@ -401,39 +666,43 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
             _toolBtn(
               icon: Icons.format_bold,
               active: fmt.bold,
-              onTap: () => _updateSelectedFormat(
-                  (f) => f.copyWith(bold: !f.bold)),
+              onTap: () =>
+                  _updateSelectedFormat((f) => f.copyWith(bold: !f.bold)),
             ),
             _toolBtn(
               icon: Icons.format_italic,
               active: fmt.italic,
-              onTap: () => _updateSelectedFormat(
-                  (f) => f.copyWith(italic: !f.italic)),
+              onTap: () =>
+                  _updateSelectedFormat((f) => f.copyWith(italic: !f.italic)),
             ),
             _toolBtn(
               icon: Icons.format_underline,
               active: fmt.underline,
               onTap: () => _updateSelectedFormat(
-                  (f) => f.copyWith(underline: !f.underline)),
+                (f) => f.copyWith(underline: !f.underline),
+              ),
             ),
             _divider(),
             _toolBtn(
               icon: Icons.format_align_left,
               active: fmt.alignment == TextAlign.left,
               onTap: () => _updateSelectedFormat(
-                  (f) => f.copyWith(alignment: TextAlign.left)),
+                (f) => f.copyWith(alignment: TextAlign.left),
+              ),
             ),
             _toolBtn(
               icon: Icons.format_align_center,
               active: fmt.alignment == TextAlign.center,
               onTap: () => _updateSelectedFormat(
-                  (f) => f.copyWith(alignment: TextAlign.center)),
+                (f) => f.copyWith(alignment: TextAlign.center),
+              ),
             ),
             _toolBtn(
               icon: Icons.format_align_right,
               active: fmt.alignment == TextAlign.right,
               onTap: () => _updateSelectedFormat(
-                  (f) => f.copyWith(alignment: TextAlign.right)),
+                (f) => f.copyWith(alignment: TextAlign.right),
+              ),
             ),
             _divider(),
             _colorBtn(
@@ -448,8 +717,11 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
                 Colors.orange,
                 Colors.purple,
               ],
-              onPick: (c) => _updateSelectedFormat((f) =>
-                  c == null ? f.copyWith(clearTextColor: true) : f.copyWith(textColor: c)),
+              onPick: (c) => _updateSelectedFormat(
+                (f) => c == null
+                    ? f.copyWith(clearTextColor: true)
+                    : f.copyWith(textColor: c),
+              ),
             ),
             _colorBtn(
               tooltip: 'Fill color',
@@ -463,8 +735,11 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
                 Color(0xFFFFC0CB),
                 Color(0xFFE0E0E0),
               ],
-              onPick: (c) => _updateSelectedFormat((f) =>
-                  c == null ? f.copyWith(clearFillColor: true) : f.copyWith(fillColor: c)),
+              onPick: (c) => _updateSelectedFormat(
+                (f) => c == null
+                    ? f.copyWith(clearFillColor: true)
+                    : f.copyWith(fillColor: c),
+              ),
             ),
             _divider(),
             _numberFormatBtn(fmt.numberFormat),
@@ -482,9 +757,7 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
               onTap: () {
                 if (_mode.isView) return;
                 _tab.cells.remove(_selected.key);
-                ref
-                    .read(sheetsProvider.notifier)
-                    .update(widget.fileId, _data);
+                ref.read(sheetsProvider.notifier).update(widget.fileId, _data);
                 _formulaController.text = '';
                 setState(() {});
                 _markSaving();
@@ -546,15 +819,18 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
         tooltip: '',
         position: PopupMenuPosition.under,
         color: Theme.of(context).colorScheme.surface,
-        shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.zero),
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
         onSelected: onPick,
         itemBuilder: (_) => [
           PopupMenuItem<Color?>(
             value: null,
-            child: Text('None',
-                style: GoogleFonts.spaceMono(
-                    fontSize: 11, fontWeight: FontWeight.bold)),
+            child: Text(
+              'None',
+              style: GoogleFonts.spaceMono(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
           for (final c in palette)
             PopupMenuItem<Color?>(
@@ -563,8 +839,10 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
                 children: [
                   Container(width: 18, height: 18, color: c),
                   const SizedBox(width: 8),
-                  Text(_colorName(c),
-                      style: GoogleFonts.spaceMono(fontSize: 11)),
+                  Text(
+                    _colorName(c),
+                    style: GoogleFonts.spaceMono(fontSize: 11),
+                  ),
                 ],
               ),
             ),
@@ -626,8 +904,10 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
         }.entries)
           PopupMenuItem(
             value: entry.key,
-            child: Text(entry.value,
-                style: GoogleFonts.spaceMono(fontSize: 11)),
+            child: Text(
+              entry.value,
+              style: GoogleFonts.spaceMono(fontSize: 11),
+            ),
           ),
       ],
       child: Container(
@@ -639,9 +919,14 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('123',
-                style: GoogleFonts.spaceMono(
-                    fontSize: 11, fontWeight: FontWeight.bold, color: fg)),
+            Text(
+              '123',
+              style: GoogleFonts.spaceMono(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: fg,
+              ),
+            ),
             const SizedBox(width: 4),
             Icon(Icons.arrow_drop_down, size: 16, color: fg),
           ],
@@ -653,39 +938,45 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
   Widget _buildSheetGrid() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
-    final cellBorder =
-        isDark ? const Color(0xFF333333) : const Color(0xFFE0E0E0);
+    final cellBorder = isDark
+        ? const Color(0xFF333333)
+        : const Color(0xFFE0E0E0);
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.vertical,
+    return InteractiveViewer(
+      minScale: 0.5,
+      maxScale: 3.0,
       child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Column(
-          children: [
-            // Column headers
-            Row(
-              children: [
-                Container(
-                  width: _rowHeaderWidth,
-                  height: _headerHeight,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface,
-                    border: Border.all(color: border, width: 0.5),
-                  ),
-                ),
-                for (var c = 0; c < _cols; c++)
-                  _buildColHeader(c, cellBorder),
-              ],
-            ),
-            // Rows
-            for (var r = 0; r < _rows; r++)
+        scrollDirection: Axis.vertical,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Column(
+            children: [
+              // Column headers
               Row(
                 children: [
-                  _buildRowHeader(r, cellBorder),
-                  for (var c = 0; c < _cols; c++) _buildCell(r, c, cellBorder),
+                  Container(
+                    width: _rowHeaderWidth,
+                    height: _headerHeight,
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.surface,
+                      border: Border.all(color: border, width: 0.5),
+                    ),
+                  ),
+                  for (var c = 0; c < _cols; c++)
+                    _buildColHeader(c, cellBorder),
                 ],
               ),
-          ],
+              // Rows
+              for (var r = 0; r < _rows; r++)
+                Row(
+                  children: [
+                    _buildRowHeader(r, cellBorder),
+                    for (var c = 0; c < _cols; c++)
+                      _buildCell(r, c, cellBorder),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -700,7 +991,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
       height: _headerHeight,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isActive ? accent.withValues(alpha: 0.4) : Theme.of(context).colorScheme.surface,
+        color: isActive
+            ? accent.withValues(alpha: 0.4)
+            : Theme.of(context).colorScheme.surface,
         border: Border.all(color: border, width: 0.5),
       ),
       child: Text(
@@ -723,7 +1016,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
       height: _defaultRowHeight,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: isActive ? accent.withValues(alpha: 0.4) : Theme.of(context).colorScheme.surface,
+        color: isActive
+            ? accent.withValues(alpha: 0.4)
+            : Theme.of(context).colorScheme.surface,
         border: Border.all(color: border, width: 0.5),
       ),
       child: Text(
@@ -755,7 +1050,8 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
         height: _defaultRowHeight,
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         decoration: BoxDecoration(
-          color: fmt.fillColor ??
+          color:
+              fmt.fillColor ??
               (isSelected ? accent.withValues(alpha: 0.1) : null),
           border: Border.all(
             color: isSelected ? accent : border,
@@ -772,8 +1068,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
             fontSize: fmt.fontSize,
             fontWeight: fmt.bold ? FontWeight.bold : FontWeight.normal,
             fontStyle: fmt.italic ? FontStyle.italic : FontStyle.normal,
-            decoration:
-                fmt.underline ? TextDecoration.underline : TextDecoration.none,
+            decoration: fmt.underline
+                ? TextDecoration.underline
+                : TextDecoration.none,
             color: fmt.textColor ?? fg,
           ),
         ),
@@ -806,15 +1103,19 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-              hintText: 'Value or =formula', border: OutlineInputBorder()),
+            hintText: 'Value or =formula',
+            border: OutlineInputBorder(),
+          ),
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
           TextButton(
-              onPressed: () => Navigator.of(context).pop(controller.text),
-              child: const Text('Apply')),
+            onPressed: () => Navigator.of(context).pop(controller.text),
+            child: const Text('Apply'),
+          ),
         ],
       ),
     );
@@ -843,8 +1144,10 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
                 onTap: () => _setActiveTab(i),
                 child: Container(
                   margin: const EdgeInsets.only(right: 6),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: i == _data.activeTabIndex
                         ? accent
@@ -867,8 +1170,9 @@ class _SheetsEditorScreenState extends ConsumerState<SheetsEditorScreen> {
                 child: Container(
                   width: 32,
                   height: 30,
-                  decoration:
-                      BoxDecoration(border: Border.all(color: border, width: 1)),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: border, width: 1),
+                  ),
                   child: Icon(Icons.add, size: 16, color: fg),
                 ),
               ),

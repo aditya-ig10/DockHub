@@ -30,7 +30,6 @@ import '../screens/slides/slides_home_tab.dart';
 import '../screens/slides/slides_template_picker_screen.dart';
 
 final GlobalKey<NavigatorState> _rootKey = GlobalKey<NavigatorState>();
-final GlobalKey<NavigatorState> _shellKey = GlobalKey<NavigatorState>();
 
 const _publicRoutes = <String>{
   '/splash',
@@ -94,7 +93,7 @@ final appRouter = GoRouter(
       builder: (context, state) => const VerifyEmailScreen(),
     ),
     ShellRoute(
-      navigatorKey: _shellKey,
+      navigatorKey: homeShellNavigatorKey,
       builder: (context, state, child) =>
           HomeShell(location: state.uri.toString(), child: child),
       routes: [

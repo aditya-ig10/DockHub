@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -7,47 +9,152 @@ class GoogleAuthService {
   static final GoogleAuthService instance = GoogleAuthService._();
 
   static const _tokenKey = 'google_access_token';
+  static const _driveScopes = [
+    'https://www.googleapis.com/auth/drive',
+    'https://www.googleapis.com/auth/documents',
+    'https://www.googleapis.com/auth/spreadsheets',
+    'https://www.googleapis.com/auth/presentations',
+  ];
+  static const _signInScopes = ['email', 'profile', ..._driveScopes];
+
+  // iOS must receive the CLIENT_ID explicitly.
+  // Android reads it automatically from google-services.json.
+  static const _iosClientId =
+      '24415954678-bjhqg3no48a0la5dh6euovqtrp77b2ni.apps.googleusercontent.com';
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: const [
-      'email',
-      'profile',
-      'https://www.googleapis.com/auth/drive.readonly',
-      'https://www.googleapis.com/auth/documents',
-      'https://www.googleapis.com/auth/spreadsheets.readonly',
-      'https://www.googleapis.com/auth/presentations.readonly',
-    ],
+    clientId: Platform.isIOS ? _iosClientId : null,
+    scopes: _signInScopes,
   );
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
 
+  Future<bool> _hasRequiredScopes({String? accessToken}) async {
+    try {
+      return await _googleSignIn.canAccessScopes(
+        _driveScopes,
+        accessToken: accessToken,
+      );
+    } catch (_) {
+      // Some platforms/plugins may not expose scope introspection.
+      return true;
+    }
+  }
+
+  Future<bool> _ensureDriveScopesInteractive() async {
+    try {
+      final alreadyGranted = await _googleSignIn.canAccessScopes(_driveScopes);
+      if (alreadyGranted) return true;
+      return await _googleSignIn.requestScopes(_driveScopes);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<UserCredential?> signInWithGoogle() async {
-    final googleUser = await _googleSignIn.signIn();
+    final interactive = await _googleSignIn.signIn();
+    final googleUser =
+        interactive ??
+        _googleSignIn.currentUser ??
+        await _googleSignIn.signInSilently();
     if (googleUser == null) return null;
 
     final googleAuth = await googleUser.authentication;
-    if (googleAuth.accessToken != null) {
-      await _storage.write(key: _tokenKey, value: googleAuth.accessToken);
+    final accessToken = googleAuth.accessToken;
+    final idToken = googleAuth.idToken;
+    if (accessToken == null && idToken == null) {
+      throw FirebaseAuthException(
+        code: 'invalid-credential',
+        message: 'Google sign-in did not return authentication tokens.',
+      );
+    }
+    if (accessToken != null) {
+      await _storage.write(key: _tokenKey, value: accessToken);
     }
 
     final credential = GoogleAuthProvider.credential(
-      accessToken: googleAuth.accessToken,
-      idToken: googleAuth.idToken,
+      accessToken: accessToken,
+      idToken: idToken,
     );
-    return FirebaseAuth.instance.signInWithCredential(credential);
+    final userCredential = await FirebaseAuth.instance.signInWithCredential(
+      credential,
+    );
+
+    // Scope grant can fail/deny even when account auth succeeds.
+    // Do not block app login; Drive actions will prompt again if needed.
+    try {
+      final hasDriveScopes = await _ensureDriveScopesInteractive();
+      if (!hasDriveScopes) {
+        await clearCachedToken();
+      }
+    } catch (_) {}
+
+    return userCredential;
   }
 
-  Future<String?> getAccessToken() async {
-    final stored = await _storage.read(key: _tokenKey);
-    if (stored != null) return stored;
+  Future<String?> getAccessToken({bool forceRefresh = false}) async {
+    if (!forceRefresh) {
+      final stored = await _storage.read(key: _tokenKey);
+      if (stored != null && await _hasRequiredScopes(accessToken: stored)) {
+        return stored;
+      }
+    }
 
     final account =
-        await _googleSignIn.signInSilently() ?? _googleSignIn.currentUser;
+        _googleSignIn.currentUser ?? await _googleSignIn.signInSilently();
     if (account == null) return null;
-    final auth = await account.authentication;
-    if (auth.accessToken != null) {
-      await _storage.write(key: _tokenKey, value: auth.accessToken);
+
+    if (forceRefresh) {
+      // Drop the cached token (which may have driven the 401) before re-asking.
+      await account.clearAuthCache();
     }
-    return auth.accessToken;
+    final auth = await account.authentication;
+    final token = auth.accessToken;
+    if (token == null) return null;
+    if (!await _hasRequiredScopes(accessToken: token)) {
+      await clearCachedToken();
+      return null;
+    }
+    await _storage.write(key: _tokenKey, value: token);
+    return token;
+  }
+
+  /// Clears the locally cached OAuth token. Use this when the Drive API
+  /// returns 401 so the next call refreshes through `getAccessToken(forceRefresh: true)`.
+  Future<void> clearCachedToken() async {
+    await _storage.delete(key: _tokenKey);
+  }
+
+  /// Forces an interactive Google sign-in (showing the account chooser),
+  /// refreshing the token + scope set. Use this when the silent refresh path
+  /// in [getAccessToken] keeps returning expired/insufficient tokens.
+  Future<String?> signInInteractive() async {
+    try {
+      // Drop any cached state that may be holding back a stale token.
+      await _storage.delete(key: _tokenKey);
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+      final account = await _googleSignIn.signIn();
+      if (account == null) return null;
+      if (!await _ensureDriveScopesInteractive()) return null;
+      final auth = await account.authentication;
+      final token = auth.accessToken;
+      if (token == null) return null;
+      await _storage.write(key: _tokenKey, value: token);
+      // Sync Firebase credentials so currentUser stays valid.
+      try {
+        final credential = GoogleAuthProvider.credential(
+          accessToken: token,
+          idToken: auth.idToken,
+        );
+        await FirebaseAuth.instance.signInWithCredential(credential);
+      } catch (_) {
+        // Already signed in or different account — ignore.
+      }
+      return token;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> signOut() async {

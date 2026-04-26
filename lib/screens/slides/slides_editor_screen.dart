@@ -1,12 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/constants.dart';
+import '../../models/app_type.dart';
 import '../../models/editor_mode.dart';
 import '../../models/slide_data.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/drive_link_provider.dart';
+import '../../providers/files_provider.dart';
 import '../../providers/slides_provider.dart';
+import '../../services/drive_service.dart';
+import '../../widgets/drive_loading_panel.dart';
 import '../../widgets/neo_button.dart';
 
 class SlidesEditorScreen extends ConsumerStatefulWidget {
@@ -28,11 +36,15 @@ class SlidesEditorScreen extends ConsumerStatefulWidget {
 class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
   late EditorMode _mode;
   String? _selectedElementId;
+  String? _editingElementId;
   late TextEditingController _titleController;
   late TextEditingController _notesController;
+  late TextEditingController _inlineTextController;
   bool _saving = false;
   bool _titleEditing = false;
   bool _notesOpen = true;
+  bool _loadingFromDrive = false;
+  bool _isFromDrive = false;
 
   @override
   void initState() {
@@ -40,20 +52,113 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
     _mode = widget.mode;
     _titleController = TextEditingController();
     _notesController = TextEditingController();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _inlineTextController = TextEditingController();
+    final looksLikeDriveId = RegExp(
+      r'^[a-zA-Z0-9_\-]{20,}$',
+    ).hasMatch(widget.fileId);
+    _isFromDrive = looksLikeDriveId;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final hasLocal = ref.read(slidesProvider).containsKey(widget.fileId);
       final data = ref
           .read(slidesProvider.notifier)
           .getOrCreate(widget.fileId, name: widget.fileName);
       _titleController.text = data.name;
       _notesController.text = data.currentSlide.speakerNotes;
-      setState(() {});
+      if (mounted) setState(() {});
+
+      if (looksLikeDriveId && !hasLocal) {
+        await _loadFromDrive();
+      }
     });
+  }
+
+  Future<void> _loadFromDrive() async {
+    setState(() => _loadingFromDrive = true);
+    try {
+      final texts = await ref
+          .read(driveServiceProvider)
+          .importSlideTexts(widget.fileId);
+      if (!mounted) return;
+
+      // Replace the deck with one Slide per imported text block.
+      final replacement = texts.isEmpty ? [''] : texts;
+      _data.slides
+        ..clear()
+        ..addAll(
+          List.generate(replacement.length, (i) {
+            final body = replacement[i];
+            final lines = body
+                .split('\n')
+                .map((s) => s.trim())
+                .where((s) => s.isNotEmpty)
+                .toList();
+            final title = lines.isNotEmpty ? lines.first : 'Slide ${i + 1}';
+            final rest = lines.length > 1 ? lines.sublist(1).join('\n') : '';
+            return Slide(
+              id: 'slide_${DateTime.now().millisecondsSinceEpoch}_$i',
+              backgroundColor: _data.theme.background,
+              layout: rest.isEmpty ? 'title' : 'titleContent',
+              elements: [
+                SlideElement(
+                  id: 'title_$i',
+                  type: SlideElementType.text,
+                  position: const Offset(0.06, 0.08),
+                  size: const Size(0.88, 0.18),
+                  style: SlideElementStyle(
+                    text: title,
+                    fontSize: rest.isEmpty ? 56 : 36,
+                    bold: true,
+                    fontFamily: 'Bebas Neue',
+                    textAlign: rest.isEmpty
+                        ? TextAlign.center
+                        : TextAlign.left,
+                    textColor: _data.theme.text,
+                  ),
+                ),
+                if (rest.isNotEmpty)
+                  SlideElement(
+                    id: 'body_$i',
+                    type: SlideElementType.text,
+                    position: const Offset(0.06, 0.32),
+                    size: const Size(0.88, 0.6),
+                    style: SlideElementStyle(
+                      text: rest,
+                      fontSize: 18,
+                      textColor: _data.theme.text,
+                    ),
+                  ),
+              ],
+            );
+          }),
+        );
+      _data.currentSlideIndex = 0;
+      ref.read(slidesProvider.notifier).update(widget.fileId, _data);
+      await ref
+          .read(driveLinkProvider.notifier)
+          .link(
+            type: AppType.slides,
+            localId: widget.fileId,
+            driveId: widget.fileId,
+          );
+      _notesController.text = _currentSlide.speakerNotes;
+      if (mounted) setState(() {});
+    } on DriveException catch (e) {
+      if (!mounted) return;
+      _showSnack(e.toString());
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Could not load from Drive: $e');
+    } finally {
+      if (mounted) setState(() => _loadingFromDrive = false);
+    }
   }
 
   @override
   void dispose() {
     _titleController.dispose();
     _notesController.dispose();
+    _inlineTextController.dispose();
     super.dispose();
   }
 
@@ -66,8 +171,9 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
   SlideElement? get _selectedElement {
     if (_selectedElementId == null) return null;
     try {
-      return _currentSlide.elements
-          .firstWhere((e) => e.id == _selectedElementId);
+      return _currentSlide.elements.firstWhere(
+        (e) => e.id == _selectedElementId,
+      );
     } catch (_) {
       return null;
     }
@@ -84,11 +190,13 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
 
   void _addSlide() {
     if (_mode.isView) return;
-    _data.slides.add(Slide(
-      id: 'slide_${DateTime.now().millisecondsSinceEpoch}',
-      backgroundColor: _data.theme.background,
-      layout: 'blank',
-    ));
+    _data.slides.add(
+      Slide(
+        id: 'slide_${DateTime.now().millisecondsSinceEpoch}',
+        backgroundColor: _data.theme.background,
+        layout: 'blank',
+      ),
+    );
     setState(() => _data.currentSlideIndex = _data.slides.length - 1);
     ref.read(slidesProvider.notifier).update(widget.fileId, _data);
     _markSaving();
@@ -103,14 +211,16 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
       layout: slide.layout,
       speakerNotes: slide.speakerNotes,
       elements: slide.elements
-          .map((e) => SlideElement(
-                id: '${e.id}_copy${DateTime.now().millisecondsSinceEpoch}',
-                type: e.type,
-                position: e.position,
-                size: e.size,
-                rotation: e.rotation,
-                style: e.style,
-              ))
+          .map(
+            (e) => SlideElement(
+              id: '${e.id}_copy${DateTime.now().millisecondsSinceEpoch}',
+              type: e.type,
+              position: e.position,
+              size: e.size,
+              rotation: e.rotation,
+              style: e.style,
+            ),
+          )
           .toList(),
     );
     _data.slides.insert(_data.currentSlideIndex + 1, dup);
@@ -122,8 +232,10 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
     if (_mode.isView || _data.slides.length <= 1) return;
     _data.slides.removeAt(_data.currentSlideIndex);
     setState(() {
-      _data.currentSlideIndex =
-          (_data.currentSlideIndex - 1).clamp(0, _data.slides.length - 1);
+      _data.currentSlideIndex = (_data.currentSlideIndex - 1).clamp(
+        0,
+        _data.slides.length - 1,
+      );
       _selectedElementId = null;
     });
     _markSaving();
@@ -200,6 +312,36 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
     _markSaving();
   }
 
+  /// Returns a [TextStyle] using [fontFamily] from Google Fonts.
+  /// Falls back to Space Mono if the font name is not known to the package.
+  static TextStyle _safeGetFont(
+    String fontFamily, {
+    double? fontSize,
+    FontWeight? fontWeight,
+    FontStyle? fontStyle,
+    TextDecoration? decoration,
+    Color? color,
+  }) {
+    try {
+      return GoogleFonts.getFont(
+        fontFamily,
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        fontStyle: fontStyle,
+        decoration: decoration,
+        color: color,
+      );
+    } catch (_) {
+      return GoogleFonts.spaceMono(
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        fontStyle: fontStyle,
+        decoration: decoration,
+        color: color,
+      );
+    }
+  }
+
   void _bringForward() {
     if (_selectedElementId == null) return;
     final list = _currentSlide.elements;
@@ -266,6 +408,75 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
     );
   }
 
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _backupToDrive() async {
+    final user = ref.read(currentUserProvider);
+    if (user == null) {
+      _showSnack('Sign in with Google to enable Drive backup.');
+      return;
+    }
+    final firebaseUser = ref.read(authStateProvider).value;
+    final isGoogleUser =
+        firebaseUser?.providerData.any((p) => p.providerId == 'google.com') ??
+        false;
+    if (!isGoogleUser) {
+      _showSnack('Connect Google to back up to Drive…');
+      final token = await ref
+          .read(googleAuthServiceProvider)
+          .signInInteractive();
+      if (token == null) {
+        _showSnack('Google sign-in cancelled.');
+        return;
+      }
+    }
+
+    _showSnack('Backing up to Drive…');
+    try {
+      final existingDriveId = ref
+          .read(driveLinkProvider.notifier)
+          .driveIdFor(AppType.slides, widget.fileId);
+      final driveFile = await ref
+          .read(driveServiceProvider)
+          .backupSlide(name: _data.name, driveFileId: existingDriveId);
+      await ref
+          .read(driveLinkProvider.notifier)
+          .link(
+            type: AppType.slides,
+            localId: widget.fileId,
+            driveId: driveFile.id,
+          );
+      ref.invalidate(filesProvider(AppType.slides));
+      if (mounted) _showSnack('Backed up "${driveFile.name}" to Drive ✓');
+    } on DriveException catch (e) {
+      if (mounted && e.needsReconnect) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Drive sign-in expired.'),
+            action: SnackBarAction(
+              label: 'RECONNECT',
+              onPressed: () async {
+                final token = await ref
+                    .read(googleAuthServiceProvider)
+                    .signInInteractive();
+                if (token != null) unawaited(_backupToDrive());
+              },
+            ),
+          ),
+        );
+      } else if (mounted) {
+        _showSnack('Drive backup failed: $e');
+      }
+    } catch (e) {
+      if (mounted) _showSnack('Drive backup failed: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(slidesProvider);
@@ -273,33 +484,62 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final width = MediaQuery.sizeOf(context).width;
     final showThumbPanel = width >= 600;
+    final user = ref.watch(currentUserProvider);
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      floatingActionButton: !showThumbPanel && _mode.isEdit
+          ? FloatingActionButton.small(
+              backgroundColor: Theme.of(context).colorScheme.secondary,
+              onPressed: _addSlide,
+              child: const Icon(Icons.add, color: Colors.black),
+            )
+          : null,
       body: SafeArea(
-        child: Column(
+        child: Stack(
           children: [
-            _buildAppBar(border),
-            if (_mode.isEdit) _buildToolbar(border),
-            Expanded(
-              child: Row(
-                children: [
-                  if (showThumbPanel)
-                    _buildThumbnailPanel(border)
-                  else
-                    const SizedBox.shrink(),
-                  Expanded(child: _buildSlideCanvas()),
-                ],
-              ),
+            Column(
+              children: [
+                _buildAppBar(border, user),
+                if (_isFromDrive)
+                  DriveSourceStrip(loading: _loadingFromDrive),
+                if (_mode.isEdit) _buildToolbar(border),
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (showThumbPanel)
+                        _buildThumbnailPanel(border)
+                      else
+                        const SizedBox.shrink(),
+                      Expanded(child: _buildSlideCanvas()),
+                    ],
+                  ),
+                ),
+                // Bottom thumbnail strip for narrow screens
+                if (!showThumbPanel) _buildBottomThumbStrip(border),
+                _buildSpeakerNotes(border),
+              ],
             ),
-            _buildSpeakerNotes(border),
+            if (_loadingFromDrive)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: 0.85,
+                  ),
+                  child: const Center(
+                    child: DriveLoadingPanel(
+                      label: 'LOADING SLIDES FROM DRIVE…',
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildAppBar(Color border) {
+  Widget _buildAppBar(Color border, dynamic user) {
     final fg = Theme.of(context).colorScheme.onSurface;
     return Container(
       decoration: BoxDecoration(
@@ -311,7 +551,10 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
         children: [
           IconButton(
             icon: const Icon(Icons.arrow_back, size: 22),
-            onPressed: () => context.pop(),
+            onPressed: () {
+              ref.read(slidesProvider.notifier).update(widget.fileId, _data);
+              context.pop();
+            },
           ),
           Expanded(
             child: Column(
@@ -367,27 +610,63 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
             label: 'PRESENT',
             icon: Icons.play_arrow,
             variant: NeoButtonVariant.accent,
-            padding:
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             onPressed: _startPresent,
           ),
-          const SizedBox(width: 6),
+          const SizedBox(width: 4),
           if (_mode.isView)
             NeoButton(
               label: 'EDIT',
               variant: NeoButtonVariant.primary,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              onPressed: _toggleMode,
-            )
-          else
-            NeoButton(
-              label: 'DONE',
-              variant: NeoButtonVariant.primary,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               onPressed: _toggleMode,
             ),
+          const SizedBox(width: 4),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            icon: Icon(Icons.more_vert, color: fg),
+            color: Theme.of(context).colorScheme.surface,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.zero,
+            ),
+            onSelected: (v) {
+              if (v == 'backup') {
+                unawaited(_backupToDrive());
+              } else if (v == 'share') {
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(const SnackBar(content: Text('Share (mock)')));
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'backup',
+                child: Row(
+                  children: [
+                    const Icon(Icons.cloud_upload_outlined, size: 16),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Backup to Drive',
+                      style: GoogleFonts.spaceMono(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'share',
+                child: Text(
+                  'Share',
+                  style: GoogleFonts.spaceMono(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -407,14 +686,16 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
         child: Row(
           children: [
             _toolBtn(
-                icon: Icons.text_fields,
-                tooltip: 'Add text',
-                onTap: _addTextElement),
+              icon: Icons.text_fields,
+              tooltip: 'Add text',
+              onTap: _addTextElement,
+            ),
             _shapeMenuBtn(),
             _toolBtn(
-                icon: Icons.image_outlined,
-                tooltip: 'Add image',
-                onTap: _addImageElement),
+              icon: Icons.image_outlined,
+              tooltip: 'Add image',
+              onTap: _addImageElement,
+            ),
             _divider(),
             if (selected != null && selected.type == SlideElementType.text) ...[
               _toolBtn(
@@ -459,9 +740,29 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
                   e.style = e.style.copyWith(textAlign: TextAlign.right);
                 }),
               ),
+              _colorBtn(
+                icon: Icons.format_color_text,
+                tooltip: 'Text color',
+                activeColor: selected.style.textColor,
+                palette: const [
+                  Colors.black,
+                  Colors.white,
+                  Colors.red,
+                  Colors.blue,
+                  Colors.green,
+                  Color(0xFFFFE500),
+                  Colors.orange,
+                  Colors.purple,
+                ],
+                onPick: (c) => _updateElement(selected, (e) {
+                  e.style = e.style.copyWith(textColor: c ?? Colors.black);
+                }),
+              ),
+              _fontPickerBtn(selected),
               _divider(),
             ],
-            if (selected != null && selected.type == SlideElementType.shape) ...[
+            if (selected != null &&
+                selected.type == SlideElementType.shape) ...[
               _colorBtn(
                 icon: Icons.format_color_fill,
                 tooltip: 'Fill',
@@ -475,7 +776,9 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
                   Colors.white,
                 ],
                 onPick: (c) => _updateElement(selected, (e) {
-                  e.style = e.style.copyWith(fillColor: c ?? Colors.transparent);
+                  e.style = e.style.copyWith(
+                    fillColor: c ?? Colors.transparent,
+                  );
                 }),
               ),
               _divider(),
@@ -531,7 +834,9 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
             child: Text(
               s.toUpperCase(),
               style: GoogleFonts.spaceMono(
-                  fontSize: 11, fontWeight: FontWeight.bold),
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
             ),
           ),
       ],
@@ -545,7 +850,10 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
           children: [
             Icon(Icons.category, size: 14, color: fg),
             const Positioned(
-                right: 1, bottom: 1, child: Icon(Icons.arrow_drop_down, size: 14)),
+              right: 1,
+              bottom: 1,
+              child: Icon(Icons.arrow_drop_down, size: 14),
+            ),
           ],
         ),
       ),
@@ -568,9 +876,13 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
               children: [
                 Container(width: 18, height: 18, color: t.background),
                 const SizedBox(width: 8),
-                Text(t.name,
-                    style: GoogleFonts.spaceMono(
-                        fontSize: 11, fontWeight: FontWeight.bold)),
+                Text(
+                  t.name,
+                  style: GoogleFonts.spaceMono(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ],
             ),
           ),
@@ -586,9 +898,13 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
           children: [
             Icon(Icons.palette_outlined, size: 14, color: fg),
             const SizedBox(width: 4),
-            Text(_data.theme.name.toUpperCase(),
-                style: GoogleFonts.spaceMono(
-                    fontSize: 10, fontWeight: FontWeight.bold)),
+            Text(
+              _data.theme.name.toUpperCase(),
+              style: GoogleFonts.spaceMono(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
             const SizedBox(width: 2),
             Icon(Icons.arrow_drop_down, size: 14, color: fg),
           ],
@@ -678,6 +994,161 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
     );
   }
 
+  // ── Google Fonts picker ──────────────────────────────────────────────────
+
+  static const _googleFonts = [
+    'Space Mono',
+    'Bebas Neue',
+    'Inter',
+    'Roboto',
+    'Outfit',
+    'Lato',
+    'Poppins',
+    'Montserrat',
+    'Oswald',
+    'Raleway',
+    'Nunito',
+    'Playfair Display',
+    'Merriweather',
+    'Ubuntu',
+    'Open Sans',
+    'Source Code Pro',
+    'Fira Code',
+    'Dancing Script',
+    'Pacifico',
+    'Lobster',
+    'Anton',
+    'Righteous',
+    'Permanent Marker',
+    'Caveat',
+    'Satisfy',
+    'Abril Fatface',
+    'Cinzel',
+    'Exo 2',
+    'Quicksand',
+    'Josefin Sans',
+  ];
+
+  Widget _fontPickerBtn(SlideElement selected) {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final currentFont = selected.style.fontFamily;
+    return Tooltip(
+      message: 'Font',
+      child: InkWell(
+        onTap: () => _showFontPicker(selected),
+        child: Container(
+          height: 32,
+          constraints: const BoxConstraints(minWidth: 72, maxWidth: 120),
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(border: Border.all(color: fg, width: 1)),
+          child: Center(
+            child: Text(
+              currentFont,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.spaceMono(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                color: fg,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFontPicker(SlideElement el) async {
+    final fg = Theme.of(context).colorScheme.onSurface;
+    final border = Theme.of(context).brightness == Brightness.dark
+        ? AppColors.darkBorder
+        : AppColors.lightBorder;
+    String filter = '';
+    String? chosen;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: Border(top: BorderSide(color: fg, width: 2)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final visible = _googleFonts
+              .where((f) => f.toLowerCase().contains(filter.toLowerCase()))
+              .toList();
+          return SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.6,
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: border, width: 2)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          autofocus: true,
+                          decoration: InputDecoration(
+                            hintText: 'Search fonts\u2026',
+                            hintStyle: GoogleFonts.spaceMono(fontSize: 12),
+                            prefixIcon: const Icon(Icons.search, size: 18),
+                            isDense: true,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.zero,
+                              borderSide: BorderSide(color: border),
+                            ),
+                          ),
+                          onChanged: (v) => setModal(() => filter = v),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: visible.length,
+                    itemBuilder: (_, i) {
+                      final font = visible[i];
+                      final isActive = font == el.style.fontFamily;
+                      return ListTile(
+                        selected: isActive,
+                        selectedTileColor: Theme.of(
+                          context,
+                        ).colorScheme.secondary.withValues(alpha: 0.15),
+                        title: Text(
+                          font,
+                          style: GoogleFonts.getFont(
+                            font,
+                            fontSize: 16,
+                            color: fg,
+                          ),
+                        ),
+                        trailing: isActive
+                            ? const Icon(Icons.check, size: 16)
+                            : null,
+                        onTap: () {
+                          chosen = font;
+                          Navigator.pop(ctx);
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (chosen != null) {
+      _updateElement(el, (e) {
+        e.style = e.style.copyWith(fontFamily: chosen);
+      });
+    }
+  }
+
   Widget _buildThumbnailPanel(Color border) {
     final fg = Theme.of(context).colorScheme.onSurface;
     final accent = Theme.of(context).colorScheme.secondary;
@@ -740,8 +1211,10 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
                 label: '+ NEW SLIDE',
                 fullWidth: true,
                 variant: NeoButtonVariant.secondary,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
                 onPressed: _addSlide,
               ),
             ),
@@ -752,37 +1225,47 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
 
   Widget _buildSlideCanvas() {
     return GestureDetector(
-      onTap: () => setState(() => _selectedElementId = null),
-      child: Container(
-        color: const Color(0xFFE0E0E0),
-        padding: const EdgeInsets.all(16),
-        child: Center(
-          child: AspectRatio(
-            aspectRatio: 16 / 9,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final canvasSize = Size(constraints.maxWidth, constraints.maxHeight);
-                return Container(
-                  decoration: BoxDecoration(
-                    color: _currentSlide.backgroundColor,
-                    border: Border.all(color: Colors.black, width: 2),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Colors.black26,
-                        offset: Offset(6, 6),
-                        blurRadius: 0,
-                      ),
-                    ],
-                  ),
-                  child: Stack(
-                    clipBehavior: Clip.hardEdge,
-                    children: [
-                      for (final el in _currentSlide.elements)
-                        _buildElement(el, canvasSize),
-                    ],
-                  ),
-                );
-              },
+      onTap: () {
+        if (_editingElementId != null) return;
+        setState(() => _selectedElementId = null);
+      },
+      child: InteractiveViewer(
+        minScale: 0.3,
+        maxScale: 4.0,
+        child: Container(
+          color: const Color(0xFFE0E0E0),
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: AspectRatio(
+              aspectRatio: 16 / 9,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final canvasSize = Size(
+                    constraints.maxWidth,
+                    constraints.maxHeight,
+                  );
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: _currentSlide.backgroundColor,
+                      border: Border.all(color: Colors.black, width: 2),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Colors.black26,
+                          offset: Offset(6, 6),
+                          blurRadius: 0,
+                        ),
+                      ],
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.hardEdge,
+                      children: [
+                        for (final el in _currentSlide.elements)
+                          _buildElement(el, canvasSize),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
           ),
         ),
@@ -792,25 +1275,66 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
 
   Widget _buildElement(SlideElement el, Size canvasSize) {
     final isSelected = _selectedElementId == el.id;
+    final isEditing = _editingElementId == el.id;
     final left = el.position.dx * canvasSize.width;
     final top = el.position.dy * canvasSize.height;
     final w = el.size.width * canvasSize.width;
     final h = el.size.height * canvasSize.height;
+    final accent = Theme.of(context).colorScheme.secondary;
 
     Widget content;
-    switch (el.type) {
-      case SlideElementType.text:
-        content = _buildTextEl(el);
-        break;
-      case SlideElementType.shape:
-        content = _buildShapeEl(el);
-        break;
-      case SlideElementType.image:
-        content = _buildImageEl(el);
-        break;
-      case SlideElementType.table:
-        content = const SizedBox.shrink();
-        break;
+    if (isEditing && el.type == SlideElementType.text) {
+      // Inline text editor
+      content = Container(
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(border: Border.all(color: accent, width: 2)),
+        child: TextField(
+          controller: _inlineTextController,
+          autofocus: true,
+          maxLines: null,
+          expands: true,
+          textAlignVertical: TextAlignVertical.top,
+          style: _safeGetFont(
+            el.style.fontFamily,
+            fontSize: el.style.fontSize,
+            fontWeight: el.style.bold ? FontWeight.bold : FontWeight.normal,
+            fontStyle: el.style.italic ? FontStyle.italic : FontStyle.normal,
+            decoration: el.style.underline
+                ? TextDecoration.underline
+                : TextDecoration.none,
+            color: el.style.textColor,
+          ),
+          textAlign: el.style.textAlign,
+          decoration: const InputDecoration(
+            border: InputBorder.none,
+            isDense: true,
+            contentPadding: EdgeInsets.zero,
+          ),
+          onTapOutside: (_) {
+            _updateElement(
+              el,
+              (e) =>
+                  e.style = e.style.copyWith(text: _inlineTextController.text),
+            );
+            setState(() => _editingElementId = null);
+          },
+        ),
+      );
+    } else {
+      switch (el.type) {
+        case SlideElementType.text:
+          content = _buildTextEl(el);
+          break;
+        case SlideElementType.shape:
+          content = _buildShapeEl(el);
+          break;
+        case SlideElementType.image:
+          content = _buildImageEl(el);
+          break;
+        case SlideElementType.table:
+          content = const SizedBox.shrink();
+          break;
+      }
     }
 
     return Positioned(
@@ -818,38 +1342,52 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
       top: top,
       width: w,
       height: h,
-      child: GestureDetector(
-        onTap: () {
-          if (_mode.isEdit) {
-            setState(() => _selectedElementId = el.id);
-          }
-        },
-        onDoubleTap: _mode.isEdit && el.type == SlideElementType.text
-            ? () => _editTextElement(el)
-            : null,
-        onPanUpdate: _mode.isEdit
-            ? (details) {
-                _updateElement(el, (e) {
-                  e.position = Offset(
-                    (e.position.dx + details.delta.dx / canvasSize.width)
-                        .clamp(0.0, 1.0 - e.size.width),
-                    (e.position.dy + details.delta.dy / canvasSize.height)
-                        .clamp(0.0, 1.0 - e.size.height),
-                  );
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          GestureDetector(
+            onTap: () {
+              if (_mode.isEdit) {
+                setState(() {
+                  _selectedElementId = el.id;
+                  _editingElementId = null;
                 });
               }
-            : null,
-        child: Container(
-          decoration: BoxDecoration(
-            border: isSelected
-                ? Border.all(
-                    color: Theme.of(context).colorScheme.secondary,
-                    width: 2,
-                  )
+            },
+            onDoubleTap: _mode.isEdit && el.type == SlideElementType.text
+                ? () {
+                    _inlineTextController.text = el.style.text;
+                    setState(() {
+                      _selectedElementId = el.id;
+                      _editingElementId = el.id;
+                    });
+                  }
                 : null,
+            onPanUpdate: _mode.isEdit && !isEditing
+                ? (details) {
+                    _updateElement(el, (e) {
+                      e.position = Offset(
+                        (e.position.dx + details.delta.dx / canvasSize.width)
+                            .clamp(0.0, 1.0 - e.size.width),
+                        (e.position.dy + details.delta.dy / canvasSize.height)
+                            .clamp(0.0, 1.0 - e.size.height),
+                      );
+                    });
+                  }
+                : null,
+            child: Container(
+              decoration: BoxDecoration(
+                border: isSelected && !isEditing
+                    ? Border.all(color: accent, width: 2)
+                    : null,
+              ),
+              child: content,
+            ),
           ),
-          child: content,
-        ),
+          // Resize handles
+          if (isSelected && _mode.isEdit && !isEditing)
+            ..._buildResizeHandles(el, canvasSize),
+        ],
       ),
     );
   }
@@ -862,12 +1400,16 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
       child: Text(
         s.text,
         textAlign: s.textAlign,
-        style: GoogleFonts.getFont(
-          s.fontFamily == 'Bebas Neue' ? 'Bebas Neue' : 'Space Mono',
+        softWrap: true,
+        overflow: TextOverflow.visible,
+        style: _safeGetFont(
+          s.fontFamily,
           fontSize: s.fontSize,
           fontWeight: s.bold ? FontWeight.bold : FontWeight.normal,
           fontStyle: s.italic ? FontStyle.italic : FontStyle.normal,
-          decoration: s.underline ? TextDecoration.underline : TextDecoration.none,
+          decoration: s.underline
+              ? TextDecoration.underline
+              : TextDecoration.none,
           color: s.textColor,
         ),
       ),
@@ -897,11 +1439,17 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
           ),
         );
       case 'triangle':
-        return CustomPaint(painter: _TrianglePainter(s.fillColor, s.borderColor, s.borderWidth));
+        return CustomPaint(
+          painter: _TrianglePainter(s.fillColor, s.borderColor, s.borderWidth),
+        );
       case 'arrow':
-        return CustomPaint(painter: _ArrowPainter(s.fillColor, s.borderColor, s.borderWidth));
+        return CustomPaint(
+          painter: _ArrowPainter(s.fillColor, s.borderColor, s.borderWidth),
+        );
       case 'star':
-        return CustomPaint(painter: _StarPainter(s.fillColor, s.borderColor, s.borderWidth));
+        return CustomPaint(
+          painter: _StarPainter(s.fillColor, s.borderColor, s.borderWidth),
+        );
       default:
         return Container(
           decoration: BoxDecoration(
@@ -929,42 +1477,158 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
         children: [
           const Icon(Icons.image_outlined, size: 32, color: Colors.black54),
           const SizedBox(height: 4),
-          Text('Image',
-              style: GoogleFonts.spaceMono(
-                  fontSize: 11, fontWeight: FontWeight.bold)),
+          Text(
+            'Image',
+            style: GoogleFonts.spaceMono(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Future<void> _editTextElement(SlideElement el) async {
-    final controller = TextEditingController(text: el.style.text);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: Text('Edit text',
-            style: GoogleFonts.spaceMono(fontWeight: FontWeight.bold)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: null,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
+  // Returns 8 resize handle widgets positioned at corners and midpoints
+  List<Widget> _buildResizeHandles(SlideElement el, Size canvasSize) {
+    final accent = Theme.of(context).colorScheme.secondary;
+    const hSize = 10.0;
+    final w = el.size.width * canvasSize.width;
+    final h = el.size.height * canvasSize.height;
+
+    Widget handle(
+      double relX,
+      double relY,
+      Offset Function(Offset delta) applyFn,
+    ) {
+      return Positioned(
+        left: relX * w - hSize / 2,
+        top: relY * h - hSize / 2,
+        width: hSize,
+        height: hSize,
+        child: GestureDetector(
+          onPanUpdate: (d) {
+            _updateElement(el, (e) {
+              final newPos = applyFn(d.delta);
+              e.position = Offset(
+                newPos.dx.clamp(0.0, 1.0),
+                newPos.dy.clamp(0.0, 1.0),
+              );
+            });
+          },
+          child: Container(
+            decoration: BoxDecoration(
+              color: accent,
+              border: Border.all(color: Colors.black, width: 1),
+            ),
+          ),
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.of(context).pop(controller.text),
-              child: const Text('Apply')),
-        ],
+      );
+    }
+
+    return [
+      // top-left: move pos + shrink size
+      handle(0, 0, (d) {
+        final dx = d.dx / canvasSize.width;
+        final dy = d.dy / canvasSize.height;
+        el.size = Size(
+          (el.size.width - dx).clamp(0.1, 1.0),
+          (el.size.height - dy).clamp(0.05, 1.0),
+        );
+        return Offset(el.position.dx + dx, el.position.dy + dy);
+      }),
+      // top-center
+      handle(0.5, 0, (d) {
+        final dy = d.dy / canvasSize.height;
+        el.size = Size(el.size.width, (el.size.height - dy).clamp(0.05, 1.0));
+        return Offset(el.position.dx, el.position.dy + dy);
+      }),
+      // top-right
+      handle(1, 0, (d) {
+        final dy = d.dy / canvasSize.height;
+        el.size = Size(
+          (el.size.width + d.dx / canvasSize.width).clamp(0.1, 1.0),
+          (el.size.height - dy).clamp(0.05, 1.0),
+        );
+        return Offset(el.position.dx, el.position.dy + dy);
+      }),
+      // mid-right
+      handle(1, 0.5, (d) {
+        el.size = Size(
+          (el.size.width + d.dx / canvasSize.width).clamp(0.1, 1.0),
+          el.size.height,
+        );
+        return el.position;
+      }),
+      // bottom-right
+      handle(1, 1, (d) {
+        el.size = Size(
+          (el.size.width + d.dx / canvasSize.width).clamp(0.1, 1.0),
+          (el.size.height + d.dy / canvasSize.height).clamp(0.05, 1.0),
+        );
+        return el.position;
+      }),
+      // bottom-center
+      handle(0.5, 1, (d) {
+        el.size = Size(
+          el.size.width,
+          (el.size.height + d.dy / canvasSize.height).clamp(0.05, 1.0),
+        );
+        return el.position;
+      }),
+      // bottom-left
+      handle(0, 1, (d) {
+        final dx = d.dx / canvasSize.width;
+        el.size = Size(
+          (el.size.width - dx).clamp(0.1, 1.0),
+          (el.size.height + d.dy / canvasSize.height).clamp(0.05, 1.0),
+        );
+        return Offset(el.position.dx + dx, el.position.dy);
+      }),
+      // mid-left
+      handle(0, 0.5, (d) {
+        final dx = d.dx / canvasSize.width;
+        el.size = Size((el.size.width - dx).clamp(0.1, 1.0), el.size.height);
+        return Offset(el.position.dx + dx, el.position.dy);
+      }),
+    ];
+  }
+
+  // Bottom thumbnail strip for narrow screens
+  Widget _buildBottomThumbStrip(Color border) {
+    final accent = Theme.of(context).colorScheme.secondary;
+    return Container(
+      height: 80,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border: Border(top: BorderSide(color: border, width: 2)),
+      ),
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.all(6),
+        itemCount: _data.slides.length,
+        itemBuilder: (_, i) {
+          final isActive = i == _data.currentSlideIndex;
+          return GestureDetector(
+            onTap: () => _selectSlide(i),
+            child: Container(
+              width: 110,
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                border: Border.all(
+                  color: isActive ? accent : border,
+                  width: isActive ? 2 : 1,
+                ),
+              ),
+              child: AspectRatio(
+                aspectRatio: 16 / 9,
+                child: _SlideThumbnail(slide: _data.slides[i]),
+              ),
+            ),
+          );
+        },
       ),
     );
-    if (result != null) {
-      _updateElement(el, (e) {
-        e.style = e.style.copyWith(text: result);
-      });
-    }
   }
 
   Widget _buildSpeakerNotes(Color border) {
@@ -980,9 +1644,14 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
-              Text('SPEAKER NOTES',
-                  style: GoogleFonts.spaceMono(
-                      fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1)),
+              Text(
+                'SPEAKER NOTES',
+                style: GoogleFonts.spaceMono(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1,
+                ),
+              ),
               const Spacer(),
               const Icon(Icons.expand_less, size: 16),
             ],
@@ -1009,12 +1678,15 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
               ),
               child: Row(
                 children: [
-                  Text('SPEAKER NOTES',
-                      style: GoogleFonts.spaceMono(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1,
-                          color: fg)),
+                  Text(
+                    'SPEAKER NOTES',
+                    style: GoogleFonts.spaceMono(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1,
+                      color: fg,
+                    ),
+                  ),
                   const Spacer(),
                   Icon(Icons.expand_more, size: 16, color: fg),
                 ],
@@ -1036,8 +1708,10 @@ class _SlidesEditorScreenState extends ConsumerState<SlidesEditorScreen> {
               decoration: const InputDecoration(
                 border: InputBorder.none,
                 hintText: 'Add notes for this slide...',
-                contentPadding:
-                    EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
               ),
             ),
           ),
@@ -1105,7 +1779,11 @@ class _SlideThumbnail extends StatelessWidget {
         return Container(
           color: const Color(0xFFD0D0D0),
           alignment: Alignment.center,
-          child: const Icon(Icons.image_outlined, size: 10, color: Colors.black54),
+          child: const Icon(
+            Icons.image_outlined,
+            size: 10,
+            color: Colors.black54,
+          ),
         );
       case SlideElementType.table:
         return const SizedBox.shrink();
@@ -1138,7 +1816,9 @@ class _TrianglePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TrianglePainter old) =>
-      old.fill != fill || old.border != border || old.borderWidth != borderWidth;
+      old.fill != fill ||
+      old.border != border ||
+      old.borderWidth != borderWidth;
 }
 
 class _ArrowPainter extends CustomPainter {
@@ -1172,7 +1852,9 @@ class _ArrowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ArrowPainter old) =>
-      old.fill != fill || old.border != border || old.borderWidth != borderWidth;
+      old.fill != fill ||
+      old.border != border ||
+      old.borderWidth != borderWidth;
 }
 
 class _StarPainter extends CustomPainter {
@@ -1211,11 +1893,14 @@ class _StarPainter extends CustomPainter {
   }
 
   static double _cos(double r) => 1 - (r * r) / 2 + (r * r * r * r) / 24;
-  static double _sin(double r) => r - (r * r * r) / 6 + (r * r * r * r * r) / 120;
+  static double _sin(double r) =>
+      r - (r * r * r) / 6 + (r * r * r * r * r) / 120;
 
   @override
   bool shouldRepaint(covariant _StarPainter old) =>
-      old.fill != fill || old.border != border || old.borderWidth != borderWidth;
+      old.fill != fill ||
+      old.border != border ||
+      old.borderWidth != borderWidth;
 }
 
 class _PresentMode extends StatefulWidget {
@@ -1259,7 +1944,10 @@ class _PresentModeState extends State<_PresentMode> {
               aspectRatio: 16 / 9,
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final canvasSize = Size(constraints.maxWidth, constraints.maxHeight);
+                  final canvasSize = Size(
+                    constraints.maxWidth,
+                    constraints.maxHeight,
+                  );
                   return Container(
                     color: slide.backgroundColor,
                     child: Stack(
@@ -1353,16 +2041,18 @@ class _PresentElement extends StatelessWidget {
             alignment: el.style.textAlign == TextAlign.center
                 ? Alignment.center
                 : el.style.textAlign == TextAlign.right
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
+                ? Alignment.centerRight
+                : Alignment.centerLeft,
             child: Text(
               el.style.text,
               textAlign: el.style.textAlign,
               style: GoogleFonts.getFont(
-                el.style.fontFamily == 'Bebas Neue' ? 'Bebas Neue' : 'Space Mono',
+                el.style.fontFamily,
                 fontSize: el.style.fontSize,
                 fontWeight: el.style.bold ? FontWeight.bold : FontWeight.normal,
-                fontStyle: el.style.italic ? FontStyle.italic : FontStyle.normal,
+                fontStyle: el.style.italic
+                    ? FontStyle.italic
+                    : FontStyle.normal,
                 decoration: el.style.underline
                     ? TextDecoration.underline
                     : TextDecoration.none,
@@ -1378,7 +2068,9 @@ class _PresentElement extends StatelessWidget {
               color: el.style.fillColor,
               shape: BoxShape.circle,
               border: Border.all(
-                  color: el.style.borderColor, width: el.style.borderWidth),
+                color: el.style.borderColor,
+                width: el.style.borderWidth,
+              ),
             ),
           );
         }
@@ -1386,7 +2078,9 @@ class _PresentElement extends StatelessWidget {
           decoration: BoxDecoration(
             color: el.style.fillColor,
             border: Border.all(
-                color: el.style.borderColor, width: el.style.borderWidth),
+              color: el.style.borderColor,
+              width: el.style.borderWidth,
+            ),
             borderRadius: BorderRadius.circular(el.style.borderRadius),
           ),
         );
@@ -1394,7 +2088,11 @@ class _PresentElement extends StatelessWidget {
         return Container(
           color: const Color(0xFFEAEAEA),
           alignment: Alignment.center,
-          child: const Icon(Icons.image_outlined, size: 48, color: Colors.black45),
+          child: const Icon(
+            Icons.image_outlined,
+            size: 48,
+            color: Colors.black45,
+          ),
         );
       case SlideElementType.table:
         return const SizedBox.shrink();
