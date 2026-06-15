@@ -65,11 +65,18 @@ class IncomingFileHandler {
     if (!await file.exists()) return;
 
     final ext = path.toLowerCase().split('.').last;
-    final supportedText = {'docx', 'doc', 'txt', 'rtf', 'md'};
+    final supportedEditable = {'docx', 'doc', 'txt', 'rtf', 'md', 'csv'};
+    final supportedViewable = {'pdf', 'xlsx', 'xls', 'pptx', 'ppt', 'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'};
 
-    if (!supportedText.contains(ext)) {
-      // For unsupported types (e.g. PDF) just show a snack.
-      _showSnack(navKey, 'Cannot edit $ext files in DockHub (view only).');
+    if (!supportedEditable.contains(ext) && !supportedViewable.contains(ext)) {
+      _showSnack(navKey, 'Unsupported file type (.$ext).');
+      return;
+    }
+
+    // For non-text files (PDF, spreadsheets, slides, images) just open as view-only.
+    if (!supportedEditable.contains(ext)) {
+      final route = '/home/docs'; // fallback to home for now
+      _pushRoute(navKey, route);
       return;
     }
 

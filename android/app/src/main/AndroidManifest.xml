@@ -25,7 +25,15 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- Open documents in DockHub -->
+            <!-- ── Share / Send from other apps ── -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <!-- ── Open documents in DockHub ── -->
+            <!-- Word -->
             <intent-filter android:label="Open in DockHub">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -36,20 +44,52 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/msword"/>
             </intent-filter>
+            <!-- Excel / Sheets -->
+            <intent-filter android:label="Open in DockHub">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>
+            </intent-filter>
+            <intent-filter android:label="Open in DockHub">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/vnd.ms-excel"/>
+            </intent-filter>
+            <!-- PowerPoint / Slides -->
+            <intent-filter android:label="Open in DockHub">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation"/>
+            </intent-filter>
+            <intent-filter android:label="Open in DockHub">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/vnd.ms-powerpoint"/>
+            </intent-filter>
+            <!-- Text / Rich text -->
             <intent-filter android:label="Open in DockHub">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/csv"/>
+                <data android:mimeType="text/markdown"/>
             </intent-filter>
             <intent-filter android:label="Open in DockHub">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/rtf"/>
             </intent-filter>
+            <!-- PDF -->
             <intent-filter android:label="Open in DockHub">
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/pdf"/>
+            </intent-filter>
+            <!-- Images -->
+            <intent-filter android:label="Open in DockHub">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="image/*"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
