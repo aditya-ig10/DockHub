@@ -1,9 +1,107 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
+# ──────────────────────────────────────────────
+# Environment & Secrets
+# ──────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# Firebase / Google service files (contain API keys & secrets)
+**/google-services.json
+**/GoogleService-Info.plist
+**/firebase_options.dart
+Client Secret for DockHub.json
+DockHub Authentication GoogleService Info.plist
+DockHub Firebase Service Info.plist
+DockHub Google Services*.json
+
+# Part / dev spec files (internal planning docs)
+Part*.md
+
+# ──────────────────────────────────────────────
+# Flutter / Dart / Pub
+# ──────────────────────────────────────────────
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub/
+.pub-cache/
+build/
+coverage/
+*.g.dart
+*.freezed.dart
+
+# ──────────────────────────────────────────────
+# IDE / Editor
+# ──────────────────────────────────────────────
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
 *.swp
+*.swo
+*~
+
+# ──────────────────────────────────────────────
+# OS files
+# ──────────────────────────────────────────────
 .DS_Store
+Thumbs.db
+*.log
+
+# ──────────────────────────────────────────────
+# Android
+# ──────────────────────────────────────────────
+/android/app/debug
+/android/app/profile
+/android/app/release
+gradle-wrapper.jar
+/.gradle
+/captures/
+/gradlew
+/gradlew.bat
+/local.properties
+**/*.keystore
+**/*.jks
+key.properties
+
+# ──────────────────────────────────────────────
+# iOS / macOS
+# ──────────────────────────────────────────────
+**/Pods/
+**/.symlinks/
+**/DerivedData/
+*.mode1v3
+*.mode2v3
+*.moved-aside
+*.pbxuser
+*.perspectivev3
+**/*sync/
+.sconsign.dblite
+.tags*
+**/.vagrant/
+**/.generated/
+Icon?
+xcuserdata
+Flutter/App.framework
+Flutter/Flutter.framework
+Flutter/Flutter.podspec
+Flutter/Generated.xcconfig
+Flutter/ephemeral/
+Flutter/app.flx
+Flutter/app.zip
+Flutter/flutter_assets/
+Flutter/flutter_export_environment.sh
+ServiceDefinitions.json
+Runner/GeneratedPluginRegistrant.*
+
+# ──────────────────────────────────────────────
+# Miscellaneous
+# ──────────────────────────────────────────────
+*.class
+*.pyc
 .atom/
 .build/
 .buildlog/
@@ -11,37 +109,8 @@
 .svn/
 .swiftpm/
 migrate_working_dir/
+.metadata
 
-# IntelliJ related
-*.iml
-*.ipr
-*.iws
-.idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-/build/
-/coverage/
-
-# Symbolication related
+# Symbolication / Obfuscation
 app.*.symbols
-
-# Obfuscation related
 app.*.map.json
-
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
-Part1_Info.md
-Part2_Info.md
